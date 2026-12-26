@@ -48,7 +48,7 @@ jobs:
   build-and-release:
     needs: check-upstream
     if: needs.check-upstream.outputs.has_updates == 'true'
-    runs-on: macos-15
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.check-upstream.outputs.matrix) }}
