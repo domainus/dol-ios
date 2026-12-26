@@ -1,0 +1,27 @@
+{
+  "name": "Degrees of Lewdity iOS",
+  "identifier": "com.domainus.dol.source",
+  "subtitle": "Auto-synced DoL ModLoader & Lyra IPAs for AltStore / SideStore",
+  "description": "Automated unsigned iOS IPA builds of Degrees of Lewdity (ModLoader and Lyra tracks) with native Files.app mod management and save export.",
+  "iconURL": "https://raw.githubusercontent.com/domainus/dol-ios/main/altstore/icon.png",
+  "website": "https://github.com/domainus/dol-ios",
+  "tintColor": "#8D7DF1",
+  "apps": [
+    {
+      "name": "Degrees of Lewdity",
+      "bundleIdentifier": "com.domainus.dol",
+      "developerName": "DoL iOS Builder",
+      "subtitle": "SugarCube 2 ModLoader edition with Files.app mod support",
+      "localizedDescription": "Degrees of Lewdity packaged with sugarcube-2-ModLoader inside a native iOS WKWebView shell. Drop .mod.zip files in Files -> On My iPhone -> Degrees of Lewdity -> mods/ or import them in-app.",
+      "iconURL": "https://raw.githubusercontent.com/domainus/dol-ios/main/altstore/icon.png",
+      "tintColor": "#8D7DF1",
+      "category": "games",
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}

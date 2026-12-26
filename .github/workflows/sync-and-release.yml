@@ -1,0 +1,146 @@
+name: Sync Upstream & Release IPA
+
+on:
+  schedule:
+    # Check upstream releases every 6 hours
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      tracks:
+        description: "Comma-separated tracks to check (modloader,lyra)"
+        required: false
+        default: "modloader,lyra"
+        type: string
+      force:
+        description: "Rebuild and overwrite even if the upstream release tag already exists"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-and-release
+  cancel-in-progress: false
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    outputs:
+      has_updates: ${{ steps.check.outputs.has_updates }}
+      matrix: ${{ steps.check.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream releases
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TRACKS="${{ inputs.tracks || 'modloader,lyra' }}"
+          FORCE_FLAG=""
+          if [[ "${{ inputs.force }}" == "true" ]]; then
+            FORCE_FLAG="--force"
+          fi
+          python3 scripts/check_upstream.py --repo "${{ github.repository }}" --tracks "$TRACKS" $FORCE_FLAG
+
+  build-and-release:
+    needs: check-upstream
+    if: needs.check-upstream.outputs.has_updates == 'true'
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.check-upstream.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build unsigned IPA (${{ matrix.track }})
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x scripts/build_ipa.sh
+          EXTRA_ARGS=()
+          if [[ -n "${{ matrix.asset_pattern }}" ]]; then
+            EXTRA_ARGS+=(--asset-pattern "${{ matrix.asset_pattern }}")
+          fi
+          ./scripts/build_ipa.sh \
+            --upstream "${{ matrix.track }}" \
+            --tag "${{ matrix.upstream_tag }}" \
+            --variant "${{ matrix.track }}" \
+            --bundle-id "${{ matrix.bundle_id }}" \
+            --display-name "${{ matrix.display_name }}" \
+            --icon "${{ matrix.icon }}" \
+            --version "${{ matrix.game_version }}" \
+            --build-number "${{ matrix.build_number }}" \
+            --output "dist/DoL-${{ matrix.track }}-${{ matrix.game_version }}.ipa" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Verify IPA structure for AltStore / SideStore
+        run: |
+          IPA="dist/DoL-${{ matrix.track }}-${{ matrix.game_version }}.ipa"
+          test -f "$IPA"
+          unzip -l "$IPA" | grep -q "Payload/DoLiOS.app/Info.plist"
+          unzip -l "$IPA" | grep -q "Payload/DoLiOS.app/GameBundle/index.html"
+          if unzip -l "$IPA" | grep -q "Payload/DoLiOS.app/PlugIns/"; then
+            echo "Unexpected PlugIns directory in IPA" >&2
+            exit 1
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IPA="dist/DoL-${{ matrix.track }}-${{ matrix.game_version }}.ipa"
+          TAG="${{ matrix.release_tag }}"
+          TITLE="${{ matrix.display_name }} v${{ matrix.game_version }} (${{ matrix.track }})"
+          NOTES=$(cat <<EOF
+          Automated iOS IPA build synced from [${{ matrix.upstream_repo }}@${{ matrix.upstream_tag }}](${{ matrix.upstream_url }}).
+
+          - **Track:** \`${{ matrix.track }}\`
+          - **Bundle ID:** \`${{ matrix.bundle_id }}\`
+          - **Version:** \`${{ matrix.game_version }}\` (build \`${{ matrix.build_number }}\`)
+          - **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached \`.ipa\` directly.
+          - **Mods:** Drop \`.mod.zip\` files into \`Files -> On My iPhone -> ${{ matrix.display_name }} -> mods/\` or import from the in-app manager button.
+
+          <!-- dol-ios-meta: {"version":"${{ matrix.game_version }}","buildVersion":"${{ matrix.build_number }}","track":"${{ matrix.track }}","upstreamTag":"${{ matrix.upstream_tag }}"} -->
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$IPA" --title "$TITLE" --notes "$NOTES"
+          fi
+
+  update-altstore-source:
+    needs: [check-upstream, build-and-release]
+    if: always() && needs.build-and-release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Regenerate altstore/source.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/update_altstore_source.py \
+            --repo "${{ github.repository }}" \
+            --branch main \
+            --output altstore/source.json
+
+      - name: Commit updated source.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet altstore/source.json; then
+            git add altstore/source.json
+            git commit -m "chore: update AltStore/SideStore source.json"
+            git push origin HEAD:main
+          fi

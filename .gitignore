@@ -1,0 +1,22 @@
+# Xcode / Swift
+.build/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+build/
+dist/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Bundled game assets (fetched at build time, never committed)
+ios/GameBundle/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# macOS / OS
+.DS_Store
+Thumbs.db

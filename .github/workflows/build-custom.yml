@@ -1,0 +1,74 @@
+name: Build Custom IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_url:
+        description: "Direct URL to a DoL, DoL-ModLoader, or DoL-Lyra release .zip"
+        required: true
+        type: string
+      variant:
+        description: "Variant label (used in IPA filename and in-app metadata)"
+        required: false
+        default: "custom"
+        type: string
+      display_name:
+        description: "iOS Home Screen app name"
+        required: false
+        default: "Degrees of Lewdity"
+        type: string
+      bundle_id:
+        description: "CFBundleIdentifier"
+        required: false
+        default: "com.domainus.dol.custom"
+        type: string
+      version:
+        description: "Version string (leave empty to auto-detect from URL)"
+        required: false
+        default: ""
+        type: string
+      extra_mod_urls:
+        description: "Optional comma-separated .mod.zip URLs to pre-bundle"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build custom unsigned IPA
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x scripts/build_ipa.sh
+          EXTRA_ARGS=()
+          if [[ -n "${{ inputs.version }}" ]]; then
+            EXTRA_ARGS+=(--version "${{ inputs.version }}")
+          fi
+          if [[ -n "${{ inputs.extra_mod_urls }}" ]]; then
+            IFS=',' read -ra MODS <<< "${{ inputs.extra_mod_urls }}"
+            for m in "${MODS[@]}"; do
+              trimmed="$(echo "$m" | xargs)"
+              [[ -n "$trimmed" ]] && EXTRA_ARGS+=(--extra-mod "$trimmed")
+            done
+          fi
+          ./scripts/build_ipa.sh \
+            --url "${{ inputs.zip_url }}" \
+            --variant "${{ inputs.variant }}" \
+            --bundle-id "${{ inputs.bundle_id }}" \
+            --display-name "${{ inputs.display_name }}" \
+            --output "dist/DoL-${{ inputs.variant }}.ipa" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dol-ios-${{ inputs.variant }}-ipa
+          path: dist/*.ipa
+          retention-days: 14
