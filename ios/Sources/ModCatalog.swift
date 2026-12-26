@@ -35,9 +35,35 @@ struct GitHubReleaseAsset: Identifiable, Codable, Equatable {
 
 struct GitHubReleaseInfo: Codable {
     let tag_name: String
+    let name: String?
     let html_url: String?
+    let published_at: String?
     let body: String?
     let assets: [GitHubReleaseAsset]
+}
+
+struct GitHubLicenseInfo: Codable {
+    let spdx_id: String?
+}
+
+struct GitHubRepoInfo: Codable {
+    let full_name: String?
+    let description: String?
+    let stargazers_count: Int?
+    let default_branch: String?
+    let pushed_at: String?
+    let html_url: String?
+    let license: GitHubLicenseInfo?
+}
+
+struct ModRichDetails {
+    let repoInfo: GitHubRepoInfo?
+    let release: GitHubReleaseInfo?
+    let readmeMarkdown: String?
+    let cleanedReadme: String
+    let screenshotURLs: [URL]
+    let matchedAssetName: String?
+    let fetchedAt: Date
 }
 
 struct ModUpdateCandidate: Identifiable, Equatable {
@@ -67,6 +93,7 @@ final class ModCatalogService: ObservableObject {
     @Published private(set) var installingIds: Set<String> = []
     @Published private(set) var latestTagsByRepo: [String: String] = [:]
     @Published var catalogError: String?
+    private var detailsCache: [String: ModRichDetails] = [:]
     @Published var customCatalogURL: String {
         didSet {
             UserDefaults.standard.set(customCatalogURL, forKey: Self.customCatalogKey)
@@ -129,6 +156,195 @@ final class ModCatalogService: ObservableObject {
         let info = try JSONDecoder().decode(GitHubReleaseInfo.self, from: data)
         latestTagsByRepo[cleaned.lowercased()] = info.tag_name
         return info
+    }
+
+    func cachedDetails(for item: CatalogModItem) -> ModRichDetails? {
+        detailsCache[item.id]
+    }
+
+    /// Fetches rich mod metadata, latest GitHub release notes/assets, README markdown, and screenshot URLs in parallel.
+    func fetchModDetails(for item: CatalogModItem, forceRefresh: Bool = false) async -> ModRichDetails {
+        if !forceRefresh, let cached = detailsCache[item.id] {
+            return cached
+        }
+
+        guard let rawRepo = item.githubRepo, !rawRepo.isEmpty else {
+            let minimal = ModRichDetails(
+                repoInfo: nil,
+                release: nil,
+                readmeMarkdown: nil,
+                cleanedReadme: item.summary,
+                screenshotURLs: [],
+                matchedAssetName: nil,
+                fetchedAt: Date()
+            )
+            detailsCache[item.id] = minimal
+            return minimal
+        }
+
+        let repo = Self.normalizeGitHubRepo(rawRepo)
+
+        async let repoTask: GitHubRepoInfo? = try? Self.fetchRepoInfoStatic(repo: repo)
+        async let releaseTask: GitHubReleaseInfo? = try? Self.fetchLatestReleaseStatic(repo: repo)
+        async let readmeTask: String? = try? Self.fetchReadmeStatic(repo: repo)
+
+        let repoInfo = await repoTask
+        let release = await releaseTask
+        let readme = await readmeTask
+
+        if let tag = release?.tag_name {
+            latestTagsByRepo[repo.lowercased()] = tag
+        }
+
+        let branch = repoInfo?.default_branch ?? "HEAD"
+        let combinedMarkdown = [readme ?? "", release?.body ?? ""].joined(separator: "\n\n")
+        let screenshots = Self.extractScreenshotURLs(from: combinedMarkdown, repo: repo, defaultBranch: branch)
+        let cleaned = Self.cleanReadmeForDisplay(readme ?? "")
+
+        var matchedAssetName: String?
+        if let release {
+            let zips = release.assets.filter { $0.name.lowercased().hasSuffix(".zip") }
+            if let pattern = item.assetRegex, !pattern.isEmpty,
+               let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+               let matched = zips.first(where: { asset in
+                   let range = NSRange(asset.name.startIndex..., in: asset.name)
+                   return regex.firstMatch(in: asset.name, range: range) != nil
+               }) {
+                matchedAssetName = matched.name
+            } else {
+                matchedAssetName = (zips.first(where: { $0.name.lowercased().hasSuffix(".mod.zip") }) ?? zips.first)?.name
+            }
+        }
+
+        let details = ModRichDetails(
+            repoInfo: repoInfo,
+            release: release,
+            readmeMarkdown: readme,
+            cleanedReadme: cleaned,
+            screenshotURLs: screenshots,
+            matchedAssetName: matchedAssetName,
+            fetchedAt: Date()
+        )
+        detailsCache[item.id] = details
+        return details
+    }
+
+    private nonisolated static func fetchRepoInfoStatic(repo: String) async throws -> GitHubRepoInfo {
+        guard let url = URL(string: "https://api.github.com/repos/\(repo)") else {
+            throw NSError(domain: "DoLCatalog", code: 10)
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 18)
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(domain: "DoLCatalog", code: http.statusCode)
+        }
+        return try JSONDecoder().decode(GitHubRepoInfo.self, from: data)
+    }
+
+    private nonisolated static func fetchReadmeStatic(repo: String) async throws -> String {
+        // Try raw.githubusercontent.com first (no GitHub API 60 req/hr quota)
+        if let rawURL = URL(string: "https://raw.githubusercontent.com/\(repo)/HEAD/README.md") {
+            var rawReq = URLRequest(url: rawURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            rawReq.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            if let (data, resp) = try? await URLSession.shared.data(for: rawReq),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               let text = String(data: data, encoding: .utf8),
+               !text.isEmpty {
+                return text
+            }
+        }
+
+        // Fallback to GitHub README API (handles lowercase readme.md, README_EN.md, etc.)
+        guard let url = URL(string: "https://api.github.com/repos/\(repo)/readme") else {
+            throw NSError(domain: "DoLCatalog", code: 11)
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 18)
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(domain: "DoLCatalog", code: http.statusCode)
+        }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    private nonisolated static func extractScreenshotURLs(from markdown: String, repo: String, defaultBranch: String) -> [URL] {
+        guard !markdown.isEmpty else { return [] }
+        let pattern = #"!\[[^\]]*\]\(([^)\s]+)|<img[^>]+src=["']([^"']+)["']"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return []
+        }
+
+        let ns = markdown as NSString
+        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
+        let blockedSubstrings = [
+            "shields.io", "badgen.net", "badge", "ko-fi.com", "buymeacoffee",
+            "patreon", "stargazers", "visitor", "komarev", "hits.seeyoufarm",
+            "travis-ci", "codecov", "workflow", "/avatar/", "gravatar"
+        ]
+
+        var seen = Set<String>()
+        var results: [URL] = []
+
+        for m in matches {
+            let r1 = m.range(at: 1)
+            let r2 = m.range(at: 2)
+            let raw: String
+            if r1.location != NSNotFound {
+                raw = ns.substring(with: r1)
+            } else if r2.location != NSNotFound {
+                raw = ns.substring(with: r2)
+            } else {
+                continue
+            }
+
+            let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "<>\"' "))
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("data:") else { continue }
+            let lower = trimmed.lowercased()
+            if blockedSubstrings.contains(where: { lower.contains($0) }) { continue }
+            if lower.hasSuffix(".svg") && !lower.contains("screenshot") { continue }
+
+            var resolvedString = trimmed
+            if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+                // Rewrite GitHub /blob/<branch>/ links to raw.githubusercontent.com so AsyncImage receives raw image bytes
+                if let blobRange = resolvedString.range(of: "https://github.com/"),
+                   resolvedString.contains("/blob/") {
+                    resolvedString = resolvedString
+                        .replacingOccurrences(of: "https://github.com/", with: "https://raw.githubusercontent.com/", range: blobRange)
+                        .replacingOccurrences(of: "/blob/", with: "/")
+                }
+            } else {
+                let cleanRel = trimmed
+                    .replacingOccurrences(of: "^\\./+", with: "", options: .regularExpression)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let encoded = cleanRel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cleanRel
+                resolvedString = "https://raw.githubusercontent.com/\(repo)/\(defaultBranch)/\(encoded)"
+            }
+
+            if !seen.contains(resolvedString), let url = URL(string: resolvedString) {
+                seen.insert(resolvedString)
+                results.append(url)
+                if results.count >= 12 { break }
+            }
+        }
+        return results
+    }
+
+    private nonisolated static func cleanReadmeForDisplay(_ markdown: String) -> String {
+        guard !markdown.isEmpty else { return "" }
+        var text = markdown
+        // Strip HTML comments
+        text = text.replacingOccurrences(of: #"<!--[\s\S]*?-->"#, with: "", options: .regularExpression)
+        // Strip inline markdown images (already displayed in the screenshots carousel)
+        text = text.replacingOccurrences(of: #"!\[[^\]]*\]\([^)]+\)"#, with: "", options: .regularExpression)
+        // Strip raw HTML tags while preserving inner text
+        text = text.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        // Collapse 3+ consecutive newlines
+        text = text.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Queries GitHub Releases in parallel for every installed mod with a known GitHub source.
@@ -315,6 +531,7 @@ final class ModCatalogService: ObservableObject {
     func installDirectURL(
         _ urlString: String,
         filenameOverride: String? = nil,
+        catalogId: String? = nil,
         githubRepo: String? = nil,
         releaseTag: String? = nil,
         into modStore: ModStore
@@ -334,6 +551,7 @@ final class ModCatalogService: ObservableObject {
             return modStore.installDownloadedMod(
                 data: data,
                 filename: name,
+                catalogId: catalogId,
                 githubRepo: githubRepo,
                 releaseTag: releaseTag
             )

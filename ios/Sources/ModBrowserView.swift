@@ -184,31 +184,40 @@ struct ModBrowserView: View {
         let isInstalling = catalog.installingIds.contains(item.id)
 
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.name)
-                        .font(.headline)
-                        .lineLimit(2)
-                    HStack(spacing: 6) {
-                        Text(item.author)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("•")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(item.category)
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.16), in: Capsule())
-                        ForEach(item.languages, id: \.self) { lang in
-                            Text(lang.uppercased())
-                                .font(.caption2)
+            HStack(alignment: .top, spacing: 8) {
+                NavigationLink {
+                    ModDetailView(item: item, catalog: catalog, modStore: modStore, onReload: onReload)
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.name)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(2)
+                        HStack(spacing: 6) {
+                            Text(item.author)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
+                            Text("•")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(item.category)
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.16), in: Capsule())
+                            ForEach(item.languages, id: \.self) { lang in
+                                Text(lang.uppercased())
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                Spacer(minLength: 8)
+                .buttonStyle(.plain)
+
                 if isInstalling {
                     ProgressView()
                 } else if let installed {
@@ -248,28 +257,49 @@ struct ModBrowserView: View {
                 }
             }
 
-            Text(item.summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let installed {
-                HStack(spacing: 6) {
-                    if let ver = installed.bootMetadata?.version, !ver.isEmpty {
-                        Text("v\(ver)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    } else if let tag = installed.installedTag {
-                        Text(tag)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(installed.filename)
-                        .font(.caption2.monospaced())
+            NavigationLink {
+                ModDetailView(item: item, catalog: catalog, modStore: modStore, onReload: onReload)
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.summary)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let installed {
+                        HStack(spacing: 6) {
+                            if let ver = installed.bootMetadata?.version, !ver.isEmpty {
+                                Text("v\(ver)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            } else if let tag = installed.installedTag {
+                                Text(tag)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(installed.filename)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    HStack(spacing: 4) {
+                        Text("Details, README & screenshots")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.tint)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tint)
+                        Spacer()
+                    }
+                    .padding(.top, 2)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
