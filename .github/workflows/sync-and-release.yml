@@ -48,7 +48,7 @@ jobs:
   build-and-release:
     needs: check-upstream
     if: needs.check-upstream.outputs.has_updates == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
