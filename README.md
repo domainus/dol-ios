@@ -17,6 +17,9 @@ Self-contained unsigned iOS `.ipa` builder and auto-synced AltStore / SideStore 
   - Link any folder in **iCloud Drive** (e.g., `iCloud Drive → DoL Saves`) from the **Saves** tab.
   - Automatically syncs SugarCube `localStorage` + `IndexedDB` save slots, `.mod.zip` files, and mod profiles on background/launch, mirrors Save-to-Disk exports to `<iCloudFolder>/exports/`, and writes a local safety backup (`saves/backups/`) before every restore.
   - Built-in **In-Game Save Slot Inspector** to back up, delete, or restore individual save slots without overwriting other slots.
+- **Apple-Native UI & HIG Theme (100% Mod-Compatible):**
+  - **Layer 1 (Apple HIG Theme):** Native SF Pro / New York Serif / SF Rounded typography, iOS Dark / OLED Black / Warm Book / iOS Light palettes, crisp iOS controls, and subtle tap haptics—all toggleable back to vanilla CSS anytime.
+  - **Layer 2 (Native SwiftUI Chrome & HUD):** On **iPad**, a collapsible 276pt frosted split sidebar with your live character portrait, animated stat gauges, weather/time/money, core overlay grid, and **auto-discovered Mod Buttons**. On **iPhone**, a compact frosted top status bar (tap to expand portrait + live stat gauges) and native SF Symbols bottom toolbar with every mod-injected button surfaced in **More → Mods**. Toggle off anytime for Classic Web UI.
 - **Responsive iPhone & iPad Scaling + Controls:**
   - Auto-scales typography and layout across iPhone SE, standard/Pro Max iPhones, iPad portrait/landscape, Split View, and Stage Manager.
   - Comfortable reading measure on iPad (`iPad Comfortable Reading Width`), manual 85%–140% scale override, safe-area inset handling, Keep Screen Awake toggle, **two-finger swipe** to toggle the sidebar, and **iPad hardware keyboard shortcuts** (`⌘R` Reload, `⌘M` Manager, `⌘B` Sidebar, `⌘S` iCloud Sync, `1–9` pick choices).

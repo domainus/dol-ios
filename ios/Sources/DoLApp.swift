@@ -8,6 +8,7 @@ struct DoLApp: App {
     @StateObject private var catalog = ModCatalogService()
     @StateObject private var cloudSync = CloudSyncManager()
     @StateObject private var displaySettings = DisplaySettings()
+    @StateObject private var hudState = GameHUDState()
     @StateObject private var webBridge = WebViewBridge()
     private let server: LocalGameServer
 
@@ -50,6 +51,7 @@ struct DoLApp: App {
                 catalog: catalog,
                 cloudSync: cloudSync,
                 displaySettings: displaySettings,
+                hudState: hudState,
                 webBridge: webBridge,
                 server: server
             )

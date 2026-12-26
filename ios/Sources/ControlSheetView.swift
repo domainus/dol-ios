@@ -723,6 +723,31 @@ struct ControlSheetView: View {
     private var displayAndLogsTab: some View {
         List {
             Section {
+                Toggle("Apple Native HUD & Sidebar", isOn: $displaySettings.nativeUIEnabled)
+                Toggle("Apple Native Theme (HIG Styling)", isOn: $displaySettings.appleThemeEnabled)
+
+                if displaySettings.appleThemeEnabled {
+                    Picker("Appearance", selection: $displaySettings.themeAppearance) {
+                        ForEach(AppleThemeAppearance.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+
+                    Picker("Reading Font", selection: $displaySettings.readingFont) {
+                        ForEach(AppleReadingFont.allCases) { font in
+                            Text(font.label).tag(font)
+                        }
+                    }
+                }
+
+                Toggle("Subtle Tap Haptics", isOn: $displaySettings.tapHapticsEnabled)
+            } header: {
+                Text("Apple Native Interface")
+            } footer: {
+                Text("Native HUD mirrors live SugarCube stats, character portrait, and mod-injected buttons into SwiftUI while keeping the full DOM active underneath for 100% mod compatibility. Toggle off anytime for Classic Web UI.")
+            }
+
+            Section {
                 Toggle("Auto-Scale for Screen Size", isOn: $displaySettings.autoScale)
 
                 if displaySettings.autoScale {

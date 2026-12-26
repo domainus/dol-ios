@@ -26,6 +26,7 @@ struct ContentView: View {
     @ObservedObject var catalog: ModCatalogService
     @ObservedObject var cloudSync: CloudSyncManager
     @ObservedObject var displaySettings: DisplaySettings
+    @ObservedObject var hudState: GameHUDState
     @ObservedObject var webBridge: WebViewBridge
     let server: LocalGameServer
 
@@ -38,35 +39,151 @@ struct ContentView: View {
     @State private var shareItem: ShareSheetItem?
     @State private var isDraggingHUD = false
     @State private var dragOffset: CGSize = .zero
+    @State private var iPhoneStatsExpanded = false
+    @State private var iPadSidebarVisible = true
+
+    private var useNativeInGameChrome: Bool {
+        displaySettings.nativeUIEnabled && hudState.isInGame
+    }
+
+    private var isIPadLayout: Bool {
+        hSizeClass == .regular
+    }
 
     var body: some View {
         GeometryReader { geo in
             let safeSize = geo.size
-            let effectiveScale = displaySettings.effectiveScale(for: safeSize.width)
+            let effectiveWidth = (useNativeInGameChrome && isIPadLayout && iPadSidebarVisible)
+                ? max(320, safeSize.width - 276)
+                : safeSize.width
+            let effectiveScale = displaySettings.effectiveScale(for: effectiveWidth)
             let pillPos = clampedHUDPoint(in: safeSize)
 
             ZStack {
-                Color(red: 0.067, green: 0.075, blue: 0.102)
+                displaySettings.themeAppearance.backdropColor
                     .ignoresSafeArea()
 
-                WebViewContainer(
-                    url: server.baseURL,
-                    reloadToken: reloadToken,
-                    effectiveScale: effectiveScale,
-                    iPadReadingLayout: displaySettings.iPadReadingLayout,
-                    twoFingerSidebarGesture: displaySettings.twoFingerSidebarGesture,
-                    numberKeyChoices: displaySettings.numberKeyChoices,
-                    modStore: modStore,
-                    logStore: logStore,
-                    bridge: webBridge,
-                    onSavedFile: { url in
-                        cloudSync.mirrorExportedSave(fileURL: url)
-                        if displaySettings.autoShareExports {
-                            shareItem = ShareSheetItem(url: url)
+                HStack(spacing: 0) {
+                    // Layer 2 (iPad): Collapsible Apple-native Split Sidebar
+                    if useNativeInGameChrome && isIPadLayout && iPadSidebarVisible {
+                        NativeIPadSidebarView(
+                            hud: hudState,
+                            modStore: modStore,
+                            cloudSync: cloudSync,
+                            catalog: catalog,
+                            onClickDOMButton: { btn in
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                webBridge.clickMirroredButton(id: btn.id)
+                            },
+                            onCloseOverlay: {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                webBridge.closeActiveOverlay()
+                            },
+                            onOpenManager: {
+                                showingControlSheet = true
+                            },
+                            onCollapseSidebar: {
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    iPadSidebarVisible = false
+                                }
+                            },
+                            onSwitchToClassic: {
+                                displaySettings.nativeUIEnabled = false
+                            }
+                        )
+                        Divider()
+                    }
+
+                    VStack(spacing: 0) {
+                        // Layer 2 (iPhone): Frosted Top Status Bar + Expandable Portrait/Stats Drawer
+                        if useNativeInGameChrome && !isIPadLayout {
+                            NativeIPhoneTopBar(
+                                hud: hudState,
+                                isExpanded: $iPhoneStatsExpanded,
+                                onCloseOverlay: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    webBridge.closeActiveOverlay()
+                                }
+                            )
+                        }
+
+                        ZStack(alignment: .topLeading) {
+                            WebViewContainer(
+                                url: server.baseURL,
+                                reloadToken: reloadToken,
+                                effectiveScale: effectiveScale,
+                                iPadReadingLayout: displaySettings.iPadReadingLayout,
+                                twoFingerSidebarGesture: displaySettings.twoFingerSidebarGesture,
+                                numberKeyChoices: displaySettings.numberKeyChoices,
+                                appleThemeEnabled: displaySettings.appleThemeEnabled,
+                                themeAppearance: displaySettings.themeAppearance,
+                                readingFont: displaySettings.readingFont,
+                                nativeUIEnabled: displaySettings.nativeUIEnabled,
+                                tapHapticsEnabled: displaySettings.tapHapticsEnabled,
+                                modStore: modStore,
+                                logStore: logStore,
+                                hudState: hudState,
+                                bridge: webBridge,
+                                onSavedFile: { url in
+                                    cloudSync.mirrorExportedSave(fileURL: url)
+                                    if displaySettings.autoShareExports {
+                                        shareItem = ShareSheetItem(url: url)
+                                    }
+                                }
+                            )
+                            .ignoresSafeArea(.container, edges: useNativeInGameChrome && !isIPadLayout ? [] : .bottom)
+
+                            // Collapsed iPad sidebar restore button
+                            if useNativeInGameChrome && isIPadLayout && !iPadSidebarVisible {
+                                HStack(spacing: 8) {
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.22)) {
+                                            iPadSidebarVisible = true
+                                        }
+                                    } label: {
+                                        Image(systemName: "sidebar.left")
+                                            .font(.subheadline.weight(.semibold))
+                                            .padding(9)
+                                            .background(.ultraThinMaterial, in: Circle())
+                                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if hudState.hasActiveOverlay {
+                                        Button("Close Overlay") {
+                                            webBridge.closeActiveOverlay()
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+                                    }
+                                }
+                                .padding(12)
+                            }
+                        }
+
+                        // Layer 2 (iPhone): Frosted Bottom Action Bar
+                        if useNativeInGameChrome && !isIPadLayout {
+                            NativeIPhoneBottomBar(
+                                hud: hudState,
+                                modStore: modStore,
+                                cloudSync: cloudSync,
+                                catalog: catalog,
+                                onClickDOMButton: { btn in
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    iPhoneStatsExpanded = false
+                                    webBridge.clickMirroredButton(id: btn.id)
+                                },
+                                onOpenManager: {
+                                    showingControlSheet = true
+                                },
+                                onSwitchToClassic: {
+                                    displaySettings.nativeUIEnabled = false
+                                }
+                            )
                         }
                     }
-                )
-                .ignoresSafeArea(.container, edges: .bottom)
+                }
 
                 // Feature #6: iPad hardware keyboard shortcuts (zero visual footprint)
                 VStack {
@@ -74,8 +191,16 @@ struct ContentView: View {
                         .keyboardShortcut("r", modifiers: .command)
                     Button("Toggle DoL Manager") { showingControlSheet.toggle() }
                         .keyboardShortcut("m", modifiers: .command)
-                    Button("Toggle Sidebar") { webBridge.toggleSidebar() }
-                        .keyboardShortcut("b", modifiers: .command)
+                    Button("Toggle Sidebar") {
+                        if useNativeInGameChrome && isIPadLayout {
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                iPadSidebarVisible.toggle()
+                            }
+                        } else {
+                            webBridge.toggleSidebar()
+                        }
+                    }
+                    .keyboardShortcut("b", modifiers: .command)
                     Button("Sync to iCloud") {
                         Task { await pushToCloud(force: true) }
                     }
@@ -86,61 +211,63 @@ struct ContentView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-                // Draggable, edge-snapping, viewport-clamped floating manager pill
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    showingControlSheet = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: modStore.pendingReload ? "arrow.clockwise.circle.fill" : "slider.horizontal.3")
-                            .font(.system(size: hSizeClass == .regular ? 15 : 13, weight: .semibold))
-                        if !modStore.mods.isEmpty {
-                            Text("\(modStore.mods.filter(\.enabled).count)")
-                                .font(.system(size: hSizeClass == .regular ? 12 : 11, weight: .bold, design: .rounded))
-                        }
-                        if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty {
-                            Circle()
-                                .fill(cloudSync.pendingRemoteUpdate != nil ? Color.cyan : Color.orange)
-                                .frame(width: 7, height: 7)
-                        }
-                    }
-                    .foregroundStyle(.white.opacity(0.95))
-                    .padding(.horizontal, hSizeClass == .regular ? 13 : 10)
-                    .padding(.vertical, hSizeClass == .regular ? 9 : 7)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                modStore.pendingReload ? Color.accentColor : Color.white.opacity(0.22),
-                                lineWidth: 1
-                            )
-                    )
-                    .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
-                }
-                .opacity((isDraggingHUD || modStore.pendingReload || cloudSync.pendingRemoteUpdate != nil) ? 1.0 : 0.62)
-                .position(
-                    x: min(max(36, pillPos.x + dragOffset.width), max(36, safeSize.width - 36)),
-                    y: min(max(24, pillPos.y + dragOffset.height), max(24, safeSize.height - 32))
-                )
-                .gesture(
-                    DragGesture(minimumDistance: 6)
-                        .onChanged { value in
-                            isDraggingHUD = true
-                            dragOffset = value.translation
-                        }
-                        .onEnded { value in
-                            let finalX = min(max(36, pillPos.x + value.translation.width), max(36, safeSize.width - 36))
-                            let finalY = min(max(24, pillPos.y + value.translation.height), max(24, safeSize.height - 32))
-                            let snappedX: CGFloat = finalX < safeSize.width * 0.5 ? 40 : max(40, safeSize.width - 40)
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                hudRelX = safeSize.width > 0 ? Double(snappedX / safeSize.width) : 0.92
-                                hudRelY = safeSize.height > 0 ? Double(finalY / safeSize.height) : 0.08
-                                dragOffset = .zero
-                                isDraggingHUD = false
+                // Classic UI or Start Screen: show draggable edge-snapping Manager pill
+                if !useNativeInGameChrome {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        showingControlSheet = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: modStore.pendingReload ? "arrow.clockwise.circle.fill" : "slider.horizontal.3")
+                                .font(.system(size: isIPadLayout ? 15 : 13, weight: .semibold))
+                            if !modStore.mods.isEmpty {
+                                Text("\(modStore.mods.filter(\.enabled).count)")
+                                    .font(.system(size: isIPadLayout ? 12 : 11, weight: .bold, design: .rounded))
+                            }
+                            if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty {
+                                Circle()
+                                    .fill(cloudSync.pendingRemoteUpdate != nil ? Color.cyan : Color.orange)
+                                    .frame(width: 7, height: 7)
                             }
                         }
-                )
-                .accessibilityLabel("Open DoL Mod and Save Manager")
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, isIPadLayout ? 13 : 10)
+                        .padding(.vertical, isIPadLayout ? 9 : 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    modStore.pendingReload ? Color.accentColor : Color.primary.opacity(0.18),
+                                    lineWidth: 1
+                                )
+                        )
+                        .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
+                    }
+                    .opacity((isDraggingHUD || modStore.pendingReload || cloudSync.pendingRemoteUpdate != nil) ? 1.0 : 0.72)
+                    .position(
+                        x: min(max(36, pillPos.x + dragOffset.width), max(36, safeSize.width - 36)),
+                        y: min(max(24, pillPos.y + dragOffset.height), max(24, safeSize.height - 32))
+                    )
+                    .gesture(
+                        DragGesture(minimumDistance: 6)
+                            .onChanged { value in
+                                isDraggingHUD = true
+                                dragOffset = value.translation
+                            }
+                            .onEnded { value in
+                                let finalX = min(max(36, pillPos.x + value.translation.width), max(36, safeSize.width - 36))
+                                let finalY = min(max(24, pillPos.y + value.translation.height), max(24, safeSize.height - 32))
+                                let snappedX: CGFloat = finalX < safeSize.width * 0.5 ? 40 : max(40, safeSize.width - 40)
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    hudRelX = safeSize.width > 0 ? Double(snappedX / safeSize.width) : 0.92
+                                    hudRelY = safeSize.height > 0 ? Double(finalY / safeSize.height) : 0.08
+                                    dragOffset = .zero
+                                    isDraggingHUD = false
+                                }
+                            }
+                    )
+                    .accessibilityLabel("Open DoL Mod and Save Manager")
+                }
 
                 // Bottom toast banner (save export / mod installed / newer iCloud save)
                 VStack {
@@ -170,7 +297,7 @@ struct ContentView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color.black.opacity(0.86), in: Capsule())
-                        .padding(.bottom, 18)
+                        .padding(.bottom, useNativeInGameChrome && !isIPadLayout ? 64 : 18)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if let banner = modStore.statusBanner {
                         HStack(spacing: 10) {
@@ -197,7 +324,7 @@ struct ContentView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color.black.opacity(0.86), in: Capsule())
-                        .padding(.bottom, 18)
+                        .padding(.bottom, useNativeInGameChrome && !isIPadLayout ? 64 : 18)
                         .onTapGesture {
                             modStore.statusBanner = nil
                         }
@@ -215,7 +342,7 @@ struct ContentView: View {
                     cloudSync: cloudSync,
                     displaySettings: displaySettings,
                     webBridge: webBridge,
-                    viewportWidth: safeSize.width,
+                    viewportWidth: effectiveWidth,
                     onReload: reloadGame,
                     onShareFile: { url in
                         showingControlSheet = false
@@ -230,14 +357,14 @@ struct ContentView: View {
                         await pullFromCloud()
                     }
                 )
-                .presentationDetents(hSizeClass == .regular ? [.large] : [.medium, .large])
+                .presentationDetents(isIPadLayout ? [.large] : [.medium, .large])
             }
             .sheet(item: $shareItem) { item in
                 ActivityView(url: item.url)
                     .presentationDetents([.medium, .large])
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(displaySettings.appleThemeEnabled ? displaySettings.themeAppearance.preferredColorScheme : .dark)
         .onChange(of: modStore.statusBanner) { newValue in
             guard newValue != nil else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) {
@@ -261,6 +388,7 @@ struct ContentView: View {
         server.ensureRunning()
         modStore.pendingReload = false
         modStore.statusBanner = nil
+        iPhoneStatsExpanded = false
         reloadToken = UUID()
     }
 

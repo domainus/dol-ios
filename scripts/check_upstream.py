@@ -124,8 +124,8 @@ def main() -> int:
         game_version = extract_game_version(upstream_tag)
         published_at = rel.get("published_at") or rel.get("created_at") or "2026-01-01T00:00:00Z"
         build_digits = re.sub(r"\D+", "", published_at)
-        upstream_build = build_digits[:10] if len(build_digits) >= 10 else "1"
-        now_build = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d%H")
+        upstream_build = build_digits[:12] if len(build_digits) >= 12 else "1"
+        now_build = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d%H%M")
         build_number = now_build if args.force else max(upstream_build, now_build)
         pending.append(
             {

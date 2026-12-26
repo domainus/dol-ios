@@ -53,18 +53,43 @@ final class WebViewBridge: ObservableObject {
         scale: Double,
         iPadReadingLayout: Bool,
         twoFingerSidebarGesture: Bool = true,
-        numberKeyChoices: Bool = true
+        numberKeyChoices: Bool = true,
+        appleThemeEnabled: Bool = true,
+        themeAppearance: AppleThemeAppearance = .dark,
+        readingFont: AppleReadingFont = .system,
+        nativeUIEnabled: Bool = true,
+        tapHapticsEnabled: Bool = true
     ) {
         guard let webView else { return }
         let clampedScale = min(max(scale, 0.8), 1.5)
         let readingFlag = iPadReadingLayout ? "true" : "false"
         let swipeFlag = twoFingerSidebarGesture ? "true" : "false"
         let numKeyFlag = numberKeyChoices ? "true" : "false"
+        let themeFlag = appleThemeEnabled ? "true" : "false"
+        let nativeFlag = nativeUIEnabled ? "true" : "false"
+        let hapticFlag = tapHapticsEnabled ? "true" : "false"
         let js = """
         window.__dolApplyResponsiveLayout && window.__dolApplyResponsiveLayout(\(clampedScale), \(readingFlag));
-        window.__dolConfigureInput && window.__dolConfigureInput(\(swipeFlag), \(numKeyFlag));
+        window.__dolConfigureInput && window.__dolConfigureInput(\(swipeFlag), \(numKeyFlag), \(hapticFlag));
+        window.__dolApplyAppleTheme && window.__dolApplyAppleTheme(\(themeFlag), "\(themeAppearance.rawValue)", "\(readingFont.rawValue)", \(nativeFlag));
         """
         webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func clickMirroredButton(id: String) {
+        guard let webView else { return }
+        let escaped = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        webView.evaluateJavaScript("window.__dolClickMirroredButton && window.__dolClickMirroredButton(\"\(escaped)\");", completionHandler: nil)
+    }
+
+    func closeActiveOverlay() {
+        guard let webView else { return }
+        webView.evaluateJavaScript("window.__dolCloseOverlay && window.__dolCloseOverlay();", completionHandler: nil)
+    }
+
+    func refreshHUD() {
+        guard let webView else { return }
+        webView.evaluateJavaScript("window.__dolScheduleHUD && window.__dolScheduleHUD(50);", completionHandler: nil)
     }
 
     func toggleSidebar() {
@@ -195,8 +220,14 @@ struct WebViewContainer: UIViewRepresentable {
     let iPadReadingLayout: Bool
     let twoFingerSidebarGesture: Bool
     let numberKeyChoices: Bool
+    let appleThemeEnabled: Bool
+    let themeAppearance: AppleThemeAppearance
+    let readingFont: AppleReadingFont
+    let nativeUIEnabled: Bool
+    let tapHapticsEnabled: Bool
     @ObservedObject var modStore: ModStore
     @ObservedObject var logStore: ConsoleLogStore
+    @ObservedObject var hudState: GameHUDState
     @ObservedObject var bridge: WebViewBridge
     let onSavedFile: (URL) -> Void
 
@@ -204,11 +235,17 @@ struct WebViewContainer: UIViewRepresentable {
         Coordinator(
             modStore: modStore,
             logStore: logStore,
+            hudState: hudState,
             bridge: bridge,
             effectiveScale: effectiveScale,
             iPadReadingLayout: iPadReadingLayout,
             twoFingerSidebarGesture: twoFingerSidebarGesture,
             numberKeyChoices: numberKeyChoices,
+            appleThemeEnabled: appleThemeEnabled,
+            themeAppearance: themeAppearance,
+            readingFont: readingFont,
+            nativeUIEnabled: nativeUIEnabled,
+            tapHapticsEnabled: tapHapticsEnabled,
             onSavedFile: onSavedFile
         )
     }
@@ -218,6 +255,8 @@ struct WebViewContainer: UIViewRepresentable {
         let weakHandler = WeakScriptMessageHandler(delegate: context.coordinator)
         contentController.add(weakHandler, name: "dolSave")
         contentController.add(weakHandler, name: "dolLog")
+        contentController.add(weakHandler, name: "dolHUD")
+        contentController.add(weakHandler, name: "dolHaptic")
 
         let bridgeScript = WKUserScript(
             source: Self.bridgeJS,
@@ -261,16 +300,27 @@ struct WebViewContainer: UIViewRepresentable {
         context.coordinator.iPadReadingLayout = iPadReadingLayout
         context.coordinator.twoFingerSidebarGesture = twoFingerSidebarGesture
         context.coordinator.numberKeyChoices = numberKeyChoices
+        context.coordinator.appleThemeEnabled = appleThemeEnabled
+        context.coordinator.themeAppearance = themeAppearance
+        context.coordinator.readingFont = readingFont
+        context.coordinator.nativeUIEnabled = nativeUIEnabled
+        context.coordinator.tapHapticsEnabled = tapHapticsEnabled
 
         if context.coordinator.lastReloadToken != reloadToken {
             context.coordinator.lastReloadToken = reloadToken
+            hudState.reset()
             webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
         } else {
             bridge.applyResponsiveLayout(
                 scale: effectiveScale,
                 iPadReadingLayout: iPadReadingLayout,
                 twoFingerSidebarGesture: twoFingerSidebarGesture,
-                numberKeyChoices: numberKeyChoices
+                numberKeyChoices: numberKeyChoices,
+                appleThemeEnabled: appleThemeEnabled,
+                themeAppearance: themeAppearance,
+                readingFont: readingFont,
+                nativeUIEnabled: nativeUIEnabled,
+                tapHapticsEnabled: tapHapticsEnabled
             )
         }
     }
@@ -278,11 +328,17 @@ struct WebViewContainer: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
         let modStore: ModStore
         let logStore: ConsoleLogStore
+        let hudState: GameHUDState
         let bridge: WebViewBridge
         var effectiveScale: Double
         var iPadReadingLayout: Bool
         var twoFingerSidebarGesture: Bool
         var numberKeyChoices: Bool
+        var appleThemeEnabled: Bool
+        var themeAppearance: AppleThemeAppearance
+        var readingFont: AppleReadingFont
+        var nativeUIEnabled: Bool
+        var tapHapticsEnabled: Bool
         let onSavedFile: (URL) -> Void
         var lastReloadToken: UUID = UUID()
         private var pendingDownloadDestination: URL?
@@ -291,26 +347,56 @@ struct WebViewContainer: UIViewRepresentable {
         init(
             modStore: ModStore,
             logStore: ConsoleLogStore,
+            hudState: GameHUDState,
             bridge: WebViewBridge,
             effectiveScale: Double,
             iPadReadingLayout: Bool,
             twoFingerSidebarGesture: Bool,
             numberKeyChoices: Bool,
+            appleThemeEnabled: Bool,
+            themeAppearance: AppleThemeAppearance,
+            readingFont: AppleReadingFont,
+            nativeUIEnabled: Bool,
+            tapHapticsEnabled: Bool,
             onSavedFile: @escaping (URL) -> Void
         ) {
             self.modStore = modStore
             self.logStore = logStore
+            self.hudState = hudState
             self.bridge = bridge
             self.effectiveScale = effectiveScale
             self.iPadReadingLayout = iPadReadingLayout
             self.twoFingerSidebarGesture = twoFingerSidebarGesture
             self.numberKeyChoices = numberKeyChoices
+            self.appleThemeEnabled = appleThemeEnabled
+            self.themeAppearance = themeAppearance
+            self.readingFont = readingFont
+            self.nativeUIEnabled = nativeUIEnabled
+            self.tapHapticsEnabled = tapHapticsEnabled
             self.onSavedFile = onSavedFile
         }
 
         // MARK: - WKScriptMessageHandler
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "dolHaptic" {
+                if tapHapticsEnabled {
+                    Task { @MainActor in
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
+                }
+                return
+            }
+
+            if message.name == "dolHUD" {
+                if let jsonStr = message.body as? String, let data = jsonStr.data(using: .utf8) {
+                    Task { @MainActor in
+                        self.hudState.update(from: data)
+                    }
+                }
+                return
+            }
+
             if message.name == "dolLog" {
                 if let body = message.body as? [String: Any],
                    let level = body["level"] as? String,
@@ -382,13 +468,24 @@ struct WebViewContainer: UIViewRepresentable {
             let reading = iPadReadingLayout
             let swipe = twoFingerSidebarGesture
             let numKeys = numberKeyChoices
+            let themeOn = appleThemeEnabled
+            let appearance = themeAppearance
+            let font = readingFont
+            let nativeUI = nativeUIEnabled
+            let haptics = tapHapticsEnabled
             Task { @MainActor in
                 self.bridge.applyResponsiveLayout(
                     scale: scale,
                     iPadReadingLayout: reading,
                     twoFingerSidebarGesture: swipe,
-                    numberKeyChoices: numKeys
+                    numberKeyChoices: numKeys,
+                    appleThemeEnabled: themeOn,
+                    themeAppearance: appearance,
+                    readingFont: font,
+                    nativeUIEnabled: nativeUI,
+                    tapHapticsEnabled: haptics
                 )
+                self.bridge.refreshHUD()
             }
         }
 
@@ -936,14 +1033,399 @@ struct WebViewContainer: UIViewRepresentable {
         return false;
       };
 
-      // --- Feature #6: iPad Hardware Keyboard 1-9 Choices + Two-Finger Sidebar Swipe ---
+      // --- Feature #6: iPad Hardware Keyboard 1-9 Choices + Two-Finger Sidebar Swipe + Tap Haptics ---
       window.__dolSwipeSidebarEnabled = true;
       window.__dolNumberKeysEnabled = true;
+      window.__dolTapHapticsEnabled = true;
+      window.__dolNativeUIRequested = true;
 
-      window.__dolConfigureInput = function(swipeEnabled, numberKeysEnabled) {
+      window.__dolConfigureInput = function(swipeEnabled, numberKeysEnabled, tapHapticsEnabled) {
         window.__dolSwipeSidebarEnabled = !!swipeEnabled;
         window.__dolNumberKeysEnabled = !!numberKeysEnabled;
+        if (typeof tapHapticsEnabled === 'boolean') {
+          window.__dolTapHapticsEnabled = tapHapticsEnabled;
+        }
       };
+
+      // --- Layer 1: Apple HIG Native Theme CSS ---
+      window.__dolApplyAppleTheme = function(enabled, appearance, font, nativeUI) {
+        var root = document.documentElement;
+        if (!root) return;
+        window.__dolNativeUIRequested = !!nativeUI;
+        root.classList.toggle('dol-ios-apple-theme', !!enabled);
+        ['dark', 'oled', 'sepia', 'light'].forEach(function(a) {
+          root.classList.toggle('dol-ios-theme-' + a, a === appearance);
+        });
+        ['system', 'serif', 'rounded'].forEach(function(f) {
+          root.classList.toggle('dol-ios-font-' + f, f === font);
+        });
+
+        var styleId = 'dol-ios-apple-theme-style';
+        var style = document.getElementById(styleId);
+        if (!style) {
+          style = document.createElement('style');
+          style.id = styleId;
+          (document.head || document.documentElement).appendChild(style);
+        }
+        style.textContent = [
+          'html.dol-ios-apple-theme {',
+          '  --dol-bg: #16171d;',
+          '  --dol-surface: #22242e;',
+          '  --dol-surface-2: #2c2f3c;',
+          '  --dol-border: rgba(255,255,255,0.11);',
+          '  --dol-text: #f2f3f7;',
+          '  --dol-muted: #9da3b4;',
+          '  --dol-accent: #8d7df1;',
+          '  --dol-accent-soft: rgba(141,125,241,0.18);',
+          '  --dol-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;',
+          '}',
+          'html.dol-ios-apple-theme.dol-ios-theme-oled {',
+          '  --dol-bg: #000000;',
+          '  --dol-surface: #141416;',
+          '  --dol-surface-2: #1f1f23;',
+          '  --dol-border: rgba(255,255,255,0.12);',
+          '}',
+          'html.dol-ios-apple-theme.dol-ios-theme-sepia {',
+          '  --dol-bg: #201c18;',
+          '  --dol-surface: #2b2520;',
+          '  --dol-surface-2: #383029;',
+          '  --dol-border: rgba(255,235,210,0.12);',
+          '  --dol-text: #f1e8dc;',
+          '  --dol-muted: #b5a694;',
+          '  --dol-accent: #d49b63;',
+          '  --dol-accent-soft: rgba(212,155,99,0.2);',
+          '}',
+          'html.dol-ios-apple-theme.dol-ios-theme-light {',
+          '  --dol-bg: #f2f2f7;',
+          '  --dol-surface: #ffffff;',
+          '  --dol-surface-2: #e5e5ea;',
+          '  --dol-border: rgba(0,0,0,0.10);',
+          '  --dol-text: #1c1c1e;',
+          '  --dol-muted: #636366;',
+          '  --dol-accent: #5e5ce6;',
+          '  --dol-accent-soft: rgba(94,92,230,0.13);',
+          '}',
+          'html.dol-ios-apple-theme.dol-ios-font-serif { --dol-font: "New York", ui-serif, Georgia, serif; }',
+          'html.dol-ios-apple-theme.dol-ios-font-rounded { --dol-font: ui-rounded, -apple-system, BlinkMacSystemFont, sans-serif; }',
+          'html.dol-ios-apple-theme, html.dol-ios-apple-theme body {',
+          '  background-color: var(--dol-bg) !important;',
+          '  color: var(--dol-text) !important;',
+          '  font-family: var(--dol-font) !important;',
+          '  line-height: 1.62;',
+          '  -webkit-font-smoothing: antialiased;',
+          '  font-variant-numeric: tabular-nums;',
+          '}',
+          'html.dol-ios-apple-theme #story { padding-top: 0.75rem; }',
+          'html.dol-ios-apple-theme #passages { line-height: 1.66; }',
+          'html.dol-ios-apple-theme a.link-internal {',
+          '  color: var(--dol-accent) !important;',
+          '  text-decoration: none !important;',
+          '  border-radius: 8px;',
+          '  padding: 2px 6px;',
+          '  margin: 0 -2px;',
+          '  transition: background-color 0.14s ease, transform 0.1s ease;',
+          '}',
+          'html.dol-ios-apple-theme a.link-internal:active {',
+          '  background-color: var(--dol-accent-soft) !important;',
+          '  transform: scale(0.985);',
+          '}',
+          'html.dol-ios-apple-theme button, html.dol-ios-apple-theme .macro-button, html.dol-ios-apple-theme input[type="button"], html.dol-ios-apple-theme input[type="submit"] {',
+          '  background-color: var(--dol-surface) !important;',
+          '  color: var(--dol-text) !important;',
+          '  border: 1px solid var(--dol-border) !important;',
+          '  border-radius: 10px !important;',
+          '  padding: 7px 13px !important;',
+          '  font-family: -apple-system, BlinkMacSystemFont, sans-serif !important;',
+          '  font-weight: 500;',
+          '  transition: background-color 0.14s ease, transform 0.1s ease;',
+          '}',
+          'html.dol-ios-apple-theme button:active, html.dol-ios-apple-theme .macro-button:active {',
+          '  background-color: var(--dol-surface-2) !important;',
+          '  transform: scale(0.975);',
+          '}',
+          'html.dol-ios-apple-theme input[type="text"], html.dol-ios-apple-theme input[type="number"], html.dol-ios-apple-theme select, html.dol-ios-apple-theme textarea {',
+          '  background-color: var(--dol-surface) !important;',
+          '  color: var(--dol-text) !important;',
+          '  border: 1px solid var(--dol-border) !important;',
+          '  border-radius: 10px !important;',
+          '  padding: 6px 10px !important;',
+          '}',
+          'html.dol-ios-apple-theme #customOverlay {',
+          '  background-color: var(--dol-bg) !important;',
+          '  border: 1px solid var(--dol-border) !important;',
+          '  border-radius: 16px !important;',
+          '  box-shadow: 0 20px 50px rgba(0,0,0,0.45) !important;',
+          '}',
+          'html.dol-ios-apple-theme #customOverlayTitle {',
+          '  background-color: var(--dol-surface) !important;',
+          '  border-bottom: 1px solid var(--dol-border) !important;',
+          '}',
+          'html.dol-ios-apple-theme #ui-bar {',
+          '  background-color: var(--dol-surface) !important;',
+          '  border-right: 1px solid var(--dol-border) !important;',
+          '}',
+          /* Keep #ui-bar mounted off-screen (NOT display:none!) when Native HUD is active so canvasmodel & mods keep working */
+          'html.dol-ios-native-hud-active #ui-bar {',
+          '  position: fixed !important;',
+          '  left: -2000px !important;',
+          '  top: 0 !important;',
+          '  width: 260px !important;',
+          '  opacity: 0 !important;',
+          '  pointer-events: none !important;',
+          '}',
+          'html.dol-ios-native-hud-active #ui-bar-toggle, html.dol-ios-native-hud-active #mobileStats {',
+          '  display: none !important;',
+          '}',
+          'html.dol-ios-native-hud-active #story {',
+          '  margin-left: 0 !important;',
+          '}'
+        ].join('\\n');
+
+        window.__dolScheduleHUD && window.__dolScheduleHUD(40);
+      };
+
+      // --- Layer 2: Live SugarCube State + Mod-Button Auto-Discovery Mirror ---
+      var coreButtonKeys = {
+        'characteristics': 'characteristics',
+        'social': 'social',
+        'traits': 'traits',
+        'journal': 'journal',
+        'stats': 'stats',
+        'statistics': 'stats',
+        'feats': 'feats',
+        'cheats': 'cheats',
+        'options': 'options',
+        'saves': 'saves'
+      };
+
+      function normalizeBtnKey(label) {
+        var clean = String(label || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (coreButtonKeys[clean]) return coreButtonKeys[clean];
+        // Handle Chinese DoL-Lyra labels cleanly too
+        if (label.indexOf('属性') !== -1 || label.indexOf('特征') !== -1) return 'characteristics';
+        if (label.indexOf('社交') !== -1) return 'social';
+        if (label.indexOf('特质') !== -1) return 'traits';
+        if (label.indexOf('日志') !== -1) return 'journal';
+        if (label.indexOf('统计') !== -1) return 'stats';
+        if (label.indexOf('成就') !== -1) return 'feats';
+        if (label.indexOf('作弊') !== -1) return 'cheats';
+        if (label.indexOf('设置') !== -1 || label.indexOf('选项') !== -1) return 'options';
+        if (label.indexOf('存档') !== -1) return 'saves';
+        return clean || 'mod';
+      }
+
+      var hudBtnRegistry = {};
+
+      function collectMirroredButtons() {
+        var out = [];
+        var seenLabels = {};
+        hudBtnRegistry = {};
+        var seq = 0;
+
+        var selectors = [
+          '#overlayButtons button',
+          '#story-caption button',
+          '#ui-bar-body button',
+          '#mod-loader-gui button',
+          'button.mod-button'
+        ];
+        var nodes = document.querySelectorAll(selectors.join(','));
+        for (var i = 0; i < nodes.length; i++) {
+          var el = nodes[i];
+          if (!el || el.disabled) continue;
+          if (el.id === 'ui-bar-toggle' || el.id === 'history-backward' || el.id === 'history-forward') continue;
+          var label = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+          if (!label || label.length > 36) continue;
+          if (seenLabels[label]) continue;
+          seenLabels[label] = true;
+
+          seq += 1;
+          var btnId = 'btn-' + seq;
+          hudBtnRegistry[btnId] = el;
+
+          var norm = normalizeBtnKey(label);
+          var isCore = !!coreButtonKeys[norm] && !!el.closest('#overlayButtons');
+          var isActive = el.classList.contains('macro-button-selected') || el.classList.contains('selected');
+          out.push({
+            id: btnId,
+            label: label,
+            normalizedKey: norm,
+            isMod: !isCore,
+            isActive: isActive
+          });
+        }
+        return out;
+      }
+
+      window.__dolClickMirroredButton = function(id) {
+        var el = hudBtnRegistry[id];
+        if (el && typeof el.click === 'function') {
+          el.click();
+          window.__dolScheduleHUD && window.__dolScheduleHUD(120);
+          return true;
+        }
+        return false;
+      };
+
+      window.__dolCloseOverlay = function() {
+        var closeBtn = document.querySelector('#customOverlay .close, #customOverlay button.close, #customOverlayTitle button');
+        if (closeBtn) {
+          closeBtn.click();
+        } else if (typeof window.closeOverlay === 'function') {
+          window.closeOverlay();
+        } else {
+          var ov = document.getElementById('customOverlay');
+          if (ov) ov.classList.add('hidden');
+        }
+        window.__dolScheduleHUD && window.__dolScheduleHUD(120);
+      };
+
+      function pad2(n) { return n < 10 ? ('0' + n) : String(n); }
+
+      var lastPortraitAt = 0;
+      var lastPortraitData = null;
+
+      function capturePortraitDataURL(force) {
+        var now = Date.now();
+        if (!force && lastPortraitData && (now - lastPortraitAt) < 1200) {
+          return lastPortraitData;
+        }
+        try {
+          var canvas = document.querySelector('#sidebar-img-container canvas, #story-caption canvas, #img canvas');
+          if (canvas && canvas.width > 0 && canvas.height > 0 && typeof canvas.toDataURL === 'function') {
+            lastPortraitData = canvas.toDataURL('image/png');
+            lastPortraitAt = now;
+            return lastPortraitData;
+          }
+        } catch (_) {}
+        return lastPortraitData;
+      }
+
+      function emitHUDNow(forcePortrait) {
+        try {
+          var SC = window.SugarCube;
+          var V = (SC && SC.State && SC.State.variables) ? SC.State.variables : null;
+          var passage = (SC && SC.State && SC.State.passage) ? String(SC.State.passage) : '';
+          var overlayButtonsEl = document.getElementById('overlayButtons');
+          var isInGame = !!(V && passage && passage !== 'Start' && passage !== 'Start2' && V.intro !== 1 && overlayButtonsEl);
+
+          document.documentElement.classList.toggle('dol-ios-native-hud-active', !!(window.__dolNativeUIRequested && isInGame));
+
+          var timeText = '';
+          var dateText = '';
+          try {
+            if (window.Time && typeof window.Time.hour === 'number') {
+              var dayShort = window.Time.weekDayName ? String(window.Time.weekDayName).slice(0, 3) : '';
+              timeText = (dayShort ? dayShort + ' ' : '') + pad2(window.Time.hour) + ':' + pad2(window.Time.minute || 0);
+              var mName = window.Time.monthName ? String(window.Time.monthName) : '';
+              var mDay = window.Time.monthDay ? String(window.Time.monthDay) : '';
+              var season = window.Time.season ? String(window.Time.season) : '';
+              dateText = [mName + (mDay ? ' ' + mDay : ''), season ? (season.charAt(0).toUpperCase() + season.slice(1)) : ''].filter(Boolean).join(' • ');
+            }
+          } catch (_) {}
+
+          var stats = [];
+          if (V && isInGame) {
+            var specs = [
+              { key: 'stress', label: 'Stress', val: V.stress, max: V.stressmax || 10000, inv: false },
+              { key: 'pain', label: 'Pain', val: V.pain, max: 200, inv: false },
+              { key: 'arousal', label: 'Arousal', val: V.arousal, max: V.arousalmax || 10000, inv: false },
+              { key: 'tiredness', label: 'Fatigue', val: V.tiredness, max: 2000, inv: false },
+              { key: 'trauma', label: 'Trauma', val: V.trauma, max: V.traumamax || 5000, inv: false },
+              { key: 'control', label: 'Control', val: V.control, max: V.controlmax || 1000, inv: true }
+            ];
+            for (var i = 0; i < specs.length; i++) {
+              var sp = specs[i];
+              if (typeof sp.val === 'number' && isFinite(sp.val)) {
+                stats.push({
+                  key: sp.key,
+                  label: sp.label,
+                  value: sp.val,
+                  maxValue: (typeof sp.max === 'number' && sp.max > 0) ? sp.max : 100,
+                  invertSeverity: sp.inv
+                });
+              }
+            }
+          }
+
+          var ov = document.getElementById('customOverlay');
+          var hasOverlay = !!(ov && !ov.classList.contains('hidden') && ov.style.display !== 'none' && ov.innerHTML.trim().length > 0);
+
+          var payload = {
+            isInGame: isInGame,
+            passageTitle: passage,
+            location: (V && V.location) ? String(V.location).replace(/_/g, ' ') : passage,
+            timeText: timeText,
+            dateText: dateText,
+            weather: (V && V.weather) ? String(V.weather) : '',
+            moonState: (V && V.moonstate) ? String(V.moonstate) : '',
+            moneyPence: (V && typeof V.money === 'number' && isFinite(V.money)) ? Math.round(V.money) : 0,
+            hasActiveOverlay: hasOverlay,
+            stats: stats,
+            buttons: isInGame ? collectMirroredButtons() : [],
+            portraitDataURL: isInGame ? capturePortraitDataURL(!!forcePortrait) : null
+          };
+
+          window.webkit.messageHandlers.dolHUD.postMessage(JSON.stringify(payload));
+        } catch (err) {
+          postLog('warn', ['HUD mirror error:', err]);
+        }
+      }
+
+      var hudTimer = null;
+      window.__dolScheduleHUD = function(delayMs, forcePortrait) {
+        if (hudTimer) clearTimeout(hudTimer);
+        hudTimer = setTimeout(function() { emitHUDNow(!!forcePortrait); }, delayMs || 180);
+      };
+
+      function attachHUDObservers() {
+        if (window.__dolHUDObserversAttached) return;
+        window.__dolHUDObserversAttached = true;
+
+        document.addEventListener('click', function(ev) {
+          var hit = ev.target && ev.target.closest ? ev.target.closest('a.link-internal, button, .macro-button') : null;
+          if (hit) {
+            if (window.__dolTapHapticsEnabled) {
+              try { window.webkit.messageHandlers.dolHaptic.postMessage('light'); } catch (_) {}
+            }
+            window.__dolScheduleHUD(220, false);
+          }
+        }, true);
+
+        if (typeof MutationObserver !== 'undefined') {
+          var mo = new MutationObserver(function() {
+            window.__dolScheduleHUD(280, false);
+          });
+          var observeTargets = function() {
+            var cap = document.getElementById('story-caption');
+            var ov = document.getElementById('customOverlay');
+            if (cap) mo.observe(cap, { childList: true, subtree: true });
+            if (ov) mo.observe(ov, { childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+            return !!(cap || ov);
+          };
+          if (!observeTargets()) {
+            setTimeout(observeTargets, 1200);
+          }
+        }
+
+        // Listen to SugarCube passage events via jQuery when available
+        var hookInterval = setInterval(function() {
+          if (window.jQuery && window.jQuery(document)) {
+            window.jQuery(document).on(':passageend :passagedisplay', function() {
+              window.__dolScheduleHUD(200, true);
+            });
+            clearInterval(hookInterval);
+            window.__dolScheduleHUD(150, true);
+          }
+        }, 400);
+        setTimeout(function() { clearInterval(hookInterval); }, 15000);
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', attachHUDObservers);
+      } else {
+        attachHUDObservers();
+      }
 
       window.__dolToggleSidebar = function() {
         var toggle = document.getElementById('ui-bar-toggle');
