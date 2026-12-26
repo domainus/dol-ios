@@ -444,24 +444,38 @@ struct ControlSheetView: View {
 
                 if !cloudSync.isConfigured {
                     Button {
+                        Task { await createNewICloudSyncFile() }
+                    } label: {
+                        Label("Create iCloud Sync File (Recommended)", systemImage: "icloud.and.arrow.up.fill")
+                            .fontWeight(.semibold)
+                    }
+
+                    Button {
+                        linkExistingICloudSyncFile()
+                    } label: {
+                        Label("Link Existing iCloud Sync File", systemImage: "doc.badge.plus")
+                    }
+
+                    Button {
                         openICloudFolderPicker()
                     } label: {
-                        Label("Link iCloud Drive Folder", systemImage: "folder.badge.plus")
-                            .fontWeight(.semibold)
+                        Label("Link Folder Instead (Saves + Mods)", systemImage: "folder.badge.plus")
                     }
                 } else {
                     Toggle("Auto-Sync on Background & Launch", isOn: $cloudSync.autoSyncEnabled)
-                    Toggle("Sync Mods & Profiles via iCloud", isOn: $cloudSync.syncModsEnabled)
+                    if cloudSync.targetMode == .folder {
+                        Toggle("Sync Mods & Profiles via iCloud", isOn: $cloudSync.syncModsEnabled)
+                    }
 
                     Button {
                         Task {
                             await onPushCloudSync(true)
-                            if cloudSync.syncModsEnabled {
+                            if cloudSync.targetMode == .folder && cloudSync.syncModsEnabled {
                                 await cloudSync.syncMods(with: modStore)
                             }
                         }
                     } label: {
-                        Label("Sync Saves & Mods to iCloud Now", systemImage: "icloud.and.arrow.up")
+                        Label("Sync Saves to iCloud Now", systemImage: "icloud.and.arrow.up")
                     }
                     .disabled(cloudSync.isSyncing)
 
@@ -472,7 +486,7 @@ struct ControlSheetView: View {
                     }
                     .disabled(cloudSync.isSyncing)
 
-                    if cloudSync.syncModsEnabled {
+                    if cloudSync.targetMode == .folder && cloudSync.syncModsEnabled {
                         Button {
                             Task { await cloudSync.syncMods(with: modStore) }
                         } label: {
@@ -481,18 +495,26 @@ struct ControlSheetView: View {
                         .disabled(cloudSync.isSyncing)
                     }
 
-                    Button("Change iCloud Drive Folder") {
-                        openICloudFolderPicker()
+                    Menu("Change iCloud Target") {
+                        Button("Create New iCloud Sync File") {
+                            Task { await createNewICloudSyncFile() }
+                        }
+                        Button("Link Existing iCloud Sync File") {
+                            linkExistingICloudSyncFile()
+                        }
+                        Button("Link Folder") {
+                            openICloudFolderPicker()
+                        }
                     }
 
-                    Button("Unlink iCloud Folder", role: .destructive) {
+                    Button("Unlink iCloud Sync", role: .destructive) {
                         cloudSync.unlinkFolder()
                     }
                 }
             } header: {
-                Text("iCloud Drive Sync (Saves + Mods)")
+                Text("iCloud Drive Sync")
             } footer: {
-                Text("Tip: iOS does not allow selecting the root “iCloud Drive” folder itself. Create or open a subfolder inside iCloud Drive (such as “DoL Saves”), then tap Open in the top-right corner.")
+                Text("Recommended: Tap “Create iCloud Sync File” on your first device and save DoL-iCloud-Sync.json anywhere in iCloud Drive. On your second device (iPad/iPhone), tap “Link Existing iCloud Sync File” and select that same file. Works on all iOS versions with zero paid entitlements.")
             }
 
             // Feature #4: In-Game Save Slot Inspector
@@ -687,11 +709,49 @@ struct ControlSheetView: View {
         }
     }
 
+    private func createNewICloudSyncFile() async {
+        let initialPayload = try? await webBridge.exportCloudState()
+        guard let seedURL = cloudSync.createSeedSyncFile(initialPayloadJSON: initialPayload) else {
+            importError = "Could not create temporary sync seed file."
+            return
+        }
+        FolderPickerPresenter.shared.presentCreateSyncFilePicker(
+            initialFileURL: seedURL,
+            onPicked: { destURL in
+                logStore.append("info", message: "Created iCloud sync file: \(destURL.path)")
+                switch cloudSync.setSyncTarget(url: destURL, mode: .file) {
+                case .success:
+                    modStore.statusBanner = "Linked iCloud sync file: \(destURL.lastPathComponent)"
+                    Task { await onPushCloudSync(true) }
+                case .failure(let err):
+                    importError = err.localizedDescription
+                }
+            },
+            onCancel: {}
+        )
+    }
+
+    private func linkExistingICloudSyncFile() {
+        FolderPickerPresenter.shared.presentOpenSyncFilePicker(
+            onPicked: { fileURL in
+                logStore.append("info", message: "Linked existing iCloud sync file: \(fileURL.path)")
+                switch cloudSync.setSyncTarget(url: fileURL, mode: .file) {
+                case .success:
+                    modStore.statusBanner = "Linked iCloud sync file: \(fileURL.lastPathComponent)"
+                    Task { await cloudSync.checkRemoteSnapshot() }
+                case .failure(let err):
+                    importError = err.localizedDescription
+                }
+            },
+            onCancel: {}
+        )
+    }
+
     private func openICloudFolderPicker() {
         FolderPickerPresenter.shared.presentFolderPicker(
             onPicked: { folderURL in
                 logStore.append("info", message: "Picked sync folder: \(folderURL.path)")
-                switch cloudSync.setSyncFolder(url: folderURL) {
+                switch cloudSync.setSyncTarget(url: folderURL, mode: .folder) {
                 case .success:
                     modStore.statusBanner = "Linked iCloud folder: \(folderURL.lastPathComponent)"
                     Task {

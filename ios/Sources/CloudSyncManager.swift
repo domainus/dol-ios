@@ -24,9 +24,15 @@ struct CloudRemoteSummary: Equatable {
 /// an iOS Security-Scoped Bookmark to any folder the user picks in iCloud Drive (via the native Files folder picker),
 /// coordinated with `NSFileCoordinator` + `startDownloadingUbiquitousItem(at:)`.
 /// If the app is built with a paid Apple Developer iCloud container entitlement, it also detects that automatically.
+enum CloudSyncTargetMode: String {
+    case file = "file"
+    case folder = "folder"
+}
+
 @MainActor
 final class CloudSyncManager: ObservableObject {
     @Published private(set) var folderName: String?
+    @Published private(set) var targetMode: CloudSyncTargetMode = .file
     @Published private(set) var isConfigured: Bool = false
     @Published private(set) var isSyncing: Bool = false
     @Published private(set) var lastSyncedAt: Date?
@@ -48,6 +54,7 @@ final class CloudSyncManager: ObservableObject {
     private enum Keys {
         static let bookmark = "dol.cloudSync.folderBookmark"
         static let folderName = "dol.cloudSync.folderName"
+        static let targetMode = "dol.cloudSync.targetMode"
         static let deviceId = "dol.cloudSync.deviceId"
         static let lastLocalPush = "dol.cloudSync.lastLocalPush"
         static let autoSync = "dol.cloudSync.autoSync"
@@ -80,10 +87,12 @@ final class CloudSyncManager: ObservableObject {
         if let savedName = defaults.string(forKey: Keys.folderName),
            defaults.data(forKey: Keys.bookmark) != nil {
             self.folderName = savedName
+            self.targetMode = CloudSyncTargetMode(rawValue: defaults.string(forKey: Keys.targetMode) ?? "") ?? .folder
             self.isConfigured = true
             self.lastStatusMessage = "Linked to \(savedName)"
         } else if let ubiquityURL = Self.nativeUbiquityFolder() {
             self.folderName = "iCloud Container (\(ubiquityURL.lastPathComponent))"
+            self.targetMode = .folder
             self.isConfigured = true
             self.lastStatusMessage = "Using native iCloud container"
         }
@@ -96,13 +105,35 @@ final class CloudSyncManager: ObservableObject {
         return root.appendingPathComponent("Documents", isDirectory: true)
     }
 
-    func setSyncFolder(url: URL) -> Result<Void, Error> {
+    /// Creates a temporary seed `DoL-iCloud-Sync.json` file to hand to `UIDocumentPickerViewController(forExporting:asCopy:false)`.
+    func createSeedSyncFile(initialPayloadJSON: String?) -> URL? {
+        let tempDir = FileManager.default.temporaryDirectory
+        let seedName = bundleId.lowercased().contains("lyra") ? "DoL-Lyra-iCloud-Sync.json" : "DoL-iCloud-Sync.json"
+        let seedURL = tempDir.appendingPathComponent(seedName)
+        let envelope = CloudSyncEnvelope(
+            schemaVersion: 1,
+            bundleIdentifier: bundleId,
+            deviceId: deviceId,
+            deviceName: deviceName,
+            updatedAt: Date().timeIntervalSince1970,
+            payloadJSON: initialPayloadJSON ?? "{\"localStorage\":{},\"indexedDB\":{}}"
+        )
+        guard let encoded = try? JSONEncoder().encode(envelope) else { return nil }
+        do {
+            try? FileManager.default.removeItem(at: seedURL)
+            try encoded.write(to: seedURL, options: .atomic)
+            return seedURL
+        } catch {
+            return nil
+        }
+    }
+
+    func setSyncTarget(url: URL, mode: CloudSyncTargetMode) -> Result<Void, Error> {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
         do {
-            // Try minimalBookmark first (recommended for iOS File Provider / iCloud Drive URLs), fall back to default options.
             let bookmark: Data
             if let minimal = try? url.bookmarkData(
                 options: .minimalBookmark,
@@ -119,28 +150,37 @@ final class CloudSyncManager: ObservableObject {
             }
             UserDefaults.standard.set(bookmark, forKey: Keys.bookmark)
             UserDefaults.standard.set(url.lastPathComponent, forKey: Keys.folderName)
+            UserDefaults.standard.set(mode.rawValue, forKey: Keys.targetMode)
             folderName = url.lastPathComponent
+            targetMode = mode
             isConfigured = true
-            lastStatusMessage = "Linked to iCloud Drive folder “\(url.lastPathComponent)”"
+            let kindLabel = mode == .file ? "iCloud sync file" : "iCloud Drive folder"
+            lastStatusMessage = "Linked to \(kindLabel) “\(url.lastPathComponent)”"
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             return .success(())
         } catch {
-            lastStatusMessage = "Could not link folder: \(error.localizedDescription)"
+            lastStatusMessage = "Could not link target: \(error.localizedDescription)"
             return .failure(error)
         }
+    }
+
+    func setSyncFolder(url: URL) -> Result<Void, Error> {
+        setSyncTarget(url: url, mode: .folder)
     }
 
     func unlinkFolder() {
         UserDefaults.standard.removeObject(forKey: Keys.bookmark)
         UserDefaults.standard.removeObject(forKey: Keys.folderName)
+        UserDefaults.standard.removeObject(forKey: Keys.targetMode)
         folderName = nil
         isConfigured = false
         remoteSummary = nil
         pendingRemoteUpdate = nil
+        lastModSyncSummary = nil
         lastStatusMessage = "Unlinked"
     }
 
-    private func resolveSyncFolder() -> (url: URL, needsStopAccess: Bool)? {
+    private func resolveSyncTarget() -> (url: URL, mode: CloudSyncTargetMode, needsStopAccess: Bool)? {
         if let data = UserDefaults.standard.data(forKey: Keys.bookmark) {
             var isStale = false
             if let url = try? URL(
@@ -154,18 +194,22 @@ final class CloudSyncManager: ObservableObject {
                    let refreshed = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
                     UserDefaults.standard.set(refreshed, forKey: Keys.bookmark)
                 }
-                return (url, accessed)
+                return (url, targetMode, accessed)
             }
         }
         if let ubiquity = Self.nativeUbiquityFolder() {
-            return (ubiquity, false)
+            return (ubiquity, .folder, false)
         }
         return nil
     }
 
-    /// Mirrors an exported `.save` file into `<SyncFolder>/exports/<filename>` so manual exports sync across devices.
+    private nonisolated static func snapshotURL(for base: URL, mode: CloudSyncTargetMode, filename: String) -> URL {
+        mode == .file ? base : base.appendingPathComponent(filename)
+    }
+
+    /// Mirrors an exported `.save` file into `<SyncFolder>/exports/<filename>` (folder mode only).
     func mirrorExportedSave(fileURL: URL) {
-        guard isConfigured, let resolved = resolveSyncFolder() else { return }
+        guard isConfigured, targetMode == .folder, let resolved = resolveSyncTarget() else { return }
         let filename = fileURL.lastPathComponent
         guard let data = try? Data(contentsOf: fileURL) else { return }
 
@@ -188,7 +232,7 @@ final class CloudSyncManager: ObservableObject {
 
     /// Reads remote snapshot metadata (triggering iCloud Drive download if needed) without modifying local saves.
     func checkRemoteSnapshot() async {
-        guard isConfigured, let resolved = resolveSyncFolder() else { return }
+        guard isConfigured, let resolved = resolveSyncTarget() else { return }
         let filename = snapshotFilename
         let myDeviceId = deviceId
         let lastPush = UserDefaults.standard.double(forKey: Keys.lastLocalPush)
@@ -202,8 +246,7 @@ final class CloudSyncManager: ObservableObject {
                     resolved.url.stopAccessingSecurityScopedResource()
                 }
             }
-            let snapshotURL = resolved.url.appendingPathComponent(filename)
-            // Ask iCloud Drive to materialize the file if it is currently evicted/placeholder
+            let snapshotURL = Self.snapshotURL(for: resolved.url, mode: resolved.mode, filename: filename)
             try? FileManager.default.startDownloadingUbiquitousItem(at: snapshotURL)
 
             let coordinator = NSFileCoordinator()
@@ -252,14 +295,13 @@ final class CloudSyncManager: ObservableObject {
         }
     }
 
-    /// Uploads the exported SugarCube WebView state JSON to the linked iCloud Drive folder.
+    /// Uploads the exported SugarCube WebView state JSON to the linked iCloud Drive file or folder.
     func pushSnapshot(payloadJSON: String, force: Bool = false) async -> Bool {
-        guard isConfigured, let resolved = resolveSyncFolder() else {
-            lastStatusMessage = "Link an iCloud Drive folder first"
+        guard isConfigured, let resolved = resolveSyncTarget() else {
+            lastStatusMessage = "Link an iCloud sync file or folder first"
             return false
         }
 
-        // Guard against clobbering cloud saves with an empty brand-new install unless forced
         if !force && !Self.payloadContainsSaveData(payloadJSON) {
             lastStatusMessage = "Skipped push: no local save data found yet"
             return false
@@ -290,7 +332,7 @@ final class CloudSyncManager: ObservableObject {
                     resolved.url.stopAccessingSecurityScopedResource()
                 }
             }
-            let snapshotURL = resolved.url.appendingPathComponent(filename)
+            let snapshotURL = Self.snapshotURL(for: resolved.url, mode: resolved.mode, filename: filename)
             let coordinator = NSFileCoordinator()
             var coordError: NSError?
             var writeError: Error?
@@ -327,9 +369,9 @@ final class CloudSyncManager: ObservableObject {
 
     /// Downloads the remote snapshot JSON payload so the WebView can restore IndexedDB + localStorage.
     func pullSnapshotPayload() async -> Result<CloudSyncEnvelope, Error> {
-        guard isConfigured, let resolved = resolveSyncFolder() else {
+        guard isConfigured, let resolved = resolveSyncTarget() else {
             return .failure(NSError(domain: "DoLCloudSync", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "No iCloud Drive folder is linked."
+                NSLocalizedDescriptionKey: "No iCloud sync file or folder is linked."
             ]))
         }
 
@@ -343,7 +385,7 @@ final class CloudSyncManager: ObservableObject {
                     resolved.url.stopAccessingSecurityScopedResource()
                 }
             }
-            let snapshotURL = resolved.url.appendingPathComponent(filename)
+            let snapshotURL = Self.snapshotURL(for: resolved.url, mode: resolved.mode, filename: filename)
             try? FileManager.default.startDownloadingUbiquitousItem(at: snapshotURL)
 
             let coordinator = NSFileCoordinator()
@@ -361,7 +403,7 @@ final class CloudSyncManager: ObservableObject {
             if let readErr { return .failure(readErr) }
             guard let data else {
                 return .failure(NSError(domain: "DoLCloudSync", code: 2, userInfo: [
-                    NSLocalizedDescriptionKey: "No cloud save snapshot found in linked folder."
+                    NSLocalizedDescriptionKey: "No cloud save snapshot found."
                 ]))
             }
             do {
@@ -390,11 +432,18 @@ final class CloudSyncManager: ObservableObject {
         return readResult
     }
 
-    /// Mirrors local mods, `mod-config.json`, and `mod-profiles.json` bidirectionally with `<SyncFolder>/mods/`.
-    /// Uploads missing/changed local `.mod.zip` files and downloads any `.mod.zip` files added on another device.
+    /// Mirrors local mods, `mod-config.json`, and `mod-profiles.json` bidirectionally with `<SyncFolder>/mods/` (folder mode).
     func syncMods(with modStore: ModStore) async {
-        guard isConfigured, let resolved = resolveSyncFolder() else {
-            lastModSyncSummary = "Link an iCloud Drive folder first"
+        guard isConfigured else {
+            lastModSyncSummary = "Link an iCloud Drive sync target first"
+            return
+        }
+        guard targetMode == .folder else {
+            lastModSyncSummary = "Single-file iCloud mode syncs saves (link a folder or export Mod Profiles to sync mods)"
+            return
+        }
+        guard let resolved = resolveSyncTarget() else {
+            lastModSyncSummary = "Could not resolve linked folder"
             return
         }
 

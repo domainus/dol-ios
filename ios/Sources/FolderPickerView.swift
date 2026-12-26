@@ -2,9 +2,11 @@ import Foundation
 import UIKit
 import UniformTypeIdentifiers
 
-/// Presents UIKit's `UIDocumentPickerViewController(forOpeningContentTypes: [.folder])` directly on the
-/// active top-most `UIViewController` (avoiding SwiftUI `.sheet` / `UIHostingController` interference
-/// that can cause tapping **Open** inside iCloud Drive to do nothing).
+/// Presents UIKit's `UIDocumentPickerViewController` directly on the top-most `UIViewController`
+/// supporting three modes:
+/// 1. **Create Sync File** (`forExporting:asCopy:false`) — creates `DoL-iCloud-Sync.json` anywhere in iCloud Drive and returns a live read/write security-scoped URL.
+/// 2. **Link Existing Sync File** (`forOpeningContentTypes:[.json], asCopy:false`) — links an existing `DoL-iCloud-Sync.json` on another device.
+/// 3. **Link Folder** (`forOpeningContentTypes:[.folder], asCopy:false`) — optional directory picker for local or supported folders.
 @MainActor
 final class FolderPickerPresenter: NSObject, UIDocumentPickerDelegate {
     static let shared = FolderPickerPresenter()
@@ -12,7 +14,37 @@ final class FolderPickerPresenter: NSObject, UIDocumentPickerDelegate {
     private var onPicked: ((URL) -> Void)?
     private var onCancel: (() -> Void)?
 
+    func presentCreateSyncFilePicker(
+        initialFileURL: URL,
+        onPicked: @escaping (URL) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        let picker = UIDocumentPickerViewController(forExporting: [initialFileURL], asCopy: false)
+        present(picker, onPicked: onPicked, onCancel: onCancel)
+    }
+
+    func presentOpenSyncFilePicker(
+        onPicked: @escaping (URL) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json], asCopy: false)
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        present(picker, onPicked: onPicked, onCancel: onCancel)
+    }
+
     func presentFolderPicker(
+        onPicked: @escaping (URL) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        present(picker, onPicked: onPicked, onCancel: onCancel)
+    }
+
+    private func present(
+        _ picker: UIDocumentPickerViewController,
         onPicked: @escaping (URL) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -22,11 +54,7 @@ final class FolderPickerPresenter: NSObject, UIDocumentPickerDelegate {
         }
         self.onPicked = onPicked
         self.onCancel = onCancel
-
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
         picker.delegate = self
-        picker.allowsMultipleSelection = false
-        picker.shouldShowFileExtensions = true
         presenter.present(picker, animated: true)
     }
 
