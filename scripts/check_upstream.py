@@ -11,6 +11,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 USER_AGENT = "OpenAI File Downloader, XaiImageApiFetch/1.0"
 
@@ -78,7 +79,17 @@ def extract_game_version(tag: str) -> str:
     return m.group(1) if m else "0.1.0"
 
 
-def make_release_tag(track: str, upstream_tag: str) -> str:
+def read_wrapper_revision() -> int:
+    ver_file = Path(__file__).resolve().parent.parent / "VERSION"
+    if ver_file.is_file():
+        text = ver_file.read_text(encoding="utf-8").strip()
+        if text.isdigit() and int(text) >= 1:
+            return int(text)
+    return 1
+
+
+def make_release_tag(track: str, upstream_tag: str, wrapper_rev: int) -> str:
+    base: str
     if track == "modloader":
         dol_m = re.search(r"dol-(\d+\.\d+\.\d+(?:\.\d+)?)", upstream_tag, re.IGNORECASE)
         ml_m = re.search(r"^v?(\d+\.\d+\.\d+)", upstream_tag)
@@ -89,9 +100,14 @@ def make_release_tag(track: str, upstream_tag: str) -> str:
                 parts.append(f"ml{ml_m.group(1)}")
             if sha_m:
                 parts.append(sha_m.group(1))
-            return "-".join(parts)
-    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", upstream_tag).strip("-")
-    return f"{track}-{safe[:60]}"
+            base = "-".join(parts)
+        else:
+            safe = re.sub(r"[^A-Za-z0-9._-]+", "-", upstream_tag).strip("-")
+            base = f"{track}-{safe[:56]}"
+    else:
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "-", upstream_tag).strip("-")
+        base = f"{track}-{safe[:56]}"
+    return f"{base}-r{wrapper_rev}" if wrapper_rev > 1 else base
 
 
 def main() -> int:
@@ -102,6 +118,7 @@ def main() -> int:
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     args = parser.parse_args()
 
+    wrapper_rev = read_wrapper_revision()
     wanted_tracks = [t.strip() for t in args.tracks.split(",") if t.strip()]
     known_tags = set() if args.force else existing_release_tags(args.repo)
 
@@ -116,17 +133,19 @@ def main() -> int:
         if not isinstance(rel, dict) or "tag_name" not in rel:
             continue
         upstream_tag = rel["tag_name"]
-        release_tag = make_release_tag(track, upstream_tag)
+        release_tag = make_release_tag(track, upstream_tag, wrapper_rev)
         if not args.force and release_tag in known_tags:
             print(f"[up-to-date] {track}: {release_tag}", file=sys.stderr)
             continue
 
-        game_version = extract_game_version(upstream_tag)
+        base_game_version = extract_game_version(upstream_tag)
+        # Append wrapper revision (e.g., 0.5.12.13.2) so AltStore/SideStore detects wrapper updates even on same upstream DoL version
+        app_version = f"{base_game_version}.{wrapper_rev}" if wrapper_rev > 1 else base_game_version
         published_at = rel.get("published_at") or rel.get("created_at") or "2026-01-01T00:00:00Z"
         build_digits = re.sub(r"\D+", "", published_at)
         upstream_build = build_digits[:12] if len(build_digits) >= 12 else "1"
         now_build = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d%H%M")
-        build_number = now_build if args.force else max(upstream_build, now_build)
+        build_number = now_build if (args.force or wrapper_rev > 1) else max(upstream_build, now_build)
         pending.append(
             {
                 "track": track,
@@ -134,7 +153,7 @@ def main() -> int:
                 "upstream_tag": upstream_tag,
                 "upstream_url": rel.get("html_url", f"https://github.com/{upstream_repo}/releases/tag/{upstream_tag}"),
                 "release_tag": release_tag,
-                "game_version": game_version,
+                "game_version": app_version,
                 "build_number": build_number,
                 "bundle_id": cfg["bundle_id"],
                 "display_name": cfg["display_name"],

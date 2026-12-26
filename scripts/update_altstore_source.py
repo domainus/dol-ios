@@ -49,7 +49,7 @@ def fetch_all_releases(repo: str) -> list[dict]:
 
 def extract_version(tag: str, asset_name: str) -> str:
     for text in (tag, asset_name):
-        m = re.search(r"(\d+\.\d+\.\d+(?:\.\d+)?)", text)
+        m = re.search(r"(\d+(?:\.\d+){2,4})", text)
         if m:
             return m.group(1)
     return "0.1.0"
