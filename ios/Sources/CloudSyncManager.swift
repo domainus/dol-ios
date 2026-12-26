@@ -1,0 +1,399 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+struct CloudSyncEnvelope: Codable {
+    let schemaVersion: Int
+    let bundleIdentifier: String
+    let deviceId: String
+    let deviceName: String
+    let updatedAt: TimeInterval
+    let payloadJSON: String
+}
+
+struct CloudRemoteSummary: Equatable {
+    let deviceId: String
+    let deviceName: String
+    let updatedAt: Date
+    let sizeBytes: Int
+}
+
+/// Zero-entitlement iCloud Drive save sync manager.
+///
+/// Free AltStore / SideStore Apple IDs cannot sign CloudKit/Ubiquity entitlements, so this manager uses
+/// an iOS Security-Scoped Bookmark to any folder the user picks in iCloud Drive (via the native Files folder picker),
+/// coordinated with `NSFileCoordinator` + `startDownloadingUbiquitousItem(at:)`.
+/// If the app is built with a paid Apple Developer iCloud container entitlement, it also detects that automatically.
+@MainActor
+final class CloudSyncManager: ObservableObject {
+    @Published private(set) var folderName: String?
+    @Published private(set) var isConfigured: Bool = false
+    @Published private(set) var isSyncing: Bool = false
+    @Published private(set) var lastSyncedAt: Date?
+    @Published private(set) var lastStatusMessage: String = "Not connected"
+    @Published private(set) var remoteSummary: CloudRemoteSummary?
+    @Published var pendingRemoteUpdate: CloudRemoteSummary?
+    @Published var autoSyncEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(autoSyncEnabled, forKey: Keys.autoSync)
+        }
+    }
+
+    private enum Keys {
+        static let bookmark = "dol.cloudSync.folderBookmark"
+        static let folderName = "dol.cloudSync.folderName"
+        static let deviceId = "dol.cloudSync.deviceId"
+        static let lastLocalPush = "dol.cloudSync.lastLocalPush"
+        static let autoSync = "dol.cloudSync.autoSync"
+    }
+
+    let deviceId: String
+    let deviceName: String
+    private let bundleId: String
+
+    private var snapshotFilename: String {
+        let safeBundle = bundleId.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "_", options: .regularExpression)
+        return "dol-cloud-sync-\(safeBundle).json"
+    }
+
+    init() {
+        let defaults = UserDefaults.standard
+        if let existing = defaults.string(forKey: Keys.deviceId), !existing.isEmpty {
+            self.deviceId = existing
+        } else {
+            let fresh = UUID().uuidString
+            defaults.set(fresh, forKey: Keys.deviceId)
+            self.deviceId = fresh
+        }
+        self.deviceName = UIDevice.current.name
+        self.bundleId = Bundle.main.bundleIdentifier ?? "com.domainus.dol"
+        self.autoSyncEnabled = defaults.object(forKey: Keys.autoSync) as? Bool ?? true
+
+        if let savedName = defaults.string(forKey: Keys.folderName),
+           defaults.data(forKey: Keys.bookmark) != nil {
+            self.folderName = savedName
+            self.isConfigured = true
+            self.lastStatusMessage = "Linked to \(savedName)"
+        } else if let ubiquityURL = Self.nativeUbiquityFolder() {
+            self.folderName = "iCloud Container (\(ubiquityURL.lastPathComponent))"
+            self.isConfigured = true
+            self.lastStatusMessage = "Using native iCloud container"
+        }
+    }
+
+    private static func nativeUbiquityFolder() -> URL? {
+        guard let root = FileManager.default.url(forUbiquityContainerIdentifier: nil) else {
+            return nil
+        }
+        return root.appendingPathComponent("Documents", isDirectory: true)
+    }
+
+    func setSyncFolder(url: URL) -> Result<Void, Error> {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+        }
+        do {
+            let bookmark = try url.bookmarkData(
+                options: [],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+            UserDefaults.standard.set(bookmark, forKey: Keys.bookmark)
+            UserDefaults.standard.set(url.lastPathComponent, forKey: Keys.folderName)
+            folderName = url.lastPathComponent
+            isConfigured = true
+            lastStatusMessage = "Linked to iCloud Drive folder “\(url.lastPathComponent)”"
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return .success(())
+        } catch {
+            lastStatusMessage = "Could not link folder: \(error.localizedDescription)"
+            return .failure(error)
+        }
+    }
+
+    func unlinkFolder() {
+        UserDefaults.standard.removeObject(forKey: Keys.bookmark)
+        UserDefaults.standard.removeObject(forKey: Keys.folderName)
+        folderName = nil
+        isConfigured = false
+        remoteSummary = nil
+        pendingRemoteUpdate = nil
+        lastStatusMessage = "Unlinked"
+    }
+
+    private func resolveSyncFolder() -> (url: URL, needsStopAccess: Bool)? {
+        if let data = UserDefaults.standard.data(forKey: Keys.bookmark) {
+            var isStale = false
+            if let url = try? URL(
+                resolvingBookmarkData: data,
+                options: [],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) {
+                let accessed = url.startAccessingSecurityScopedResource()
+                if isStale, accessed,
+                   let refreshed = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                    UserDefaults.standard.set(refreshed, forKey: Keys.bookmark)
+                }
+                return (url, accessed)
+            }
+        }
+        if let ubiquity = Self.nativeUbiquityFolder() {
+            return (ubiquity, false)
+        }
+        return nil
+    }
+
+    /// Mirrors an exported `.save` file into `<SyncFolder>/exports/<filename>` so manual exports sync across devices.
+    func mirrorExportedSave(fileURL: URL) {
+        guard isConfigured, let resolved = resolveSyncFolder() else { return }
+        let filename = fileURL.lastPathComponent
+        guard let data = try? Data(contentsOf: fileURL) else { return }
+
+        Task.detached(priority: .utility) {
+            defer {
+                if resolved.needsStopAccess {
+                    resolved.url.stopAccessingSecurityScopedResource()
+                }
+            }
+            let exportsDir = resolved.url.appendingPathComponent("exports", isDirectory: true)
+            let destURL = exportsDir.appendingPathComponent(filename)
+            let coordinator = NSFileCoordinator()
+            var coordError: NSError?
+            coordinator.coordinate(writingItemAt: destURL, options: .forReplacing, error: &coordError) { target in
+                try? FileManager.default.createDirectory(at: exportsDir, withIntermediateDirectories: true)
+                try? data.write(to: target, options: .atomic)
+            }
+        }
+    }
+
+    /// Reads remote snapshot metadata (triggering iCloud Drive download if needed) without modifying local saves.
+    func checkRemoteSnapshot() async {
+        guard isConfigured, let resolved = resolveSyncFolder() else { return }
+        let filename = snapshotFilename
+        let myDeviceId = deviceId
+        let lastPush = UserDefaults.standard.double(forKey: Keys.lastLocalPush)
+
+        isSyncing = true
+        defer { isSyncing = false }
+
+        let result: Result<CloudRemoteSummary?, Error> = await Task.detached(priority: .utility) {
+            defer {
+                if resolved.needsStopAccess {
+                    resolved.url.stopAccessingSecurityScopedResource()
+                }
+            }
+            let snapshotURL = resolved.url.appendingPathComponent(filename)
+            // Ask iCloud Drive to materialize the file if it is currently evicted/placeholder
+            try? FileManager.default.startDownloadingUbiquitousItem(at: snapshotURL)
+
+            let coordinator = NSFileCoordinator()
+            var coordError: NSError?
+            var readData: Data?
+            var readError: Error?
+            coordinator.coordinate(readingItemAt: snapshotURL, options: [], error: &coordError) { url in
+                guard FileManager.default.fileExists(atPath: url.path) else { return }
+                do {
+                    readData = try Data(contentsOf: url)
+                } catch {
+                    readError = error
+                }
+            }
+            if let coordError { return .failure(coordError) }
+            if let readError { return .failure(readError) }
+            guard let data = readData else { return .success(nil) }
+            do {
+                let env = try JSONDecoder().decode(CloudSyncEnvelope.self, from: data)
+                return .success(CloudRemoteSummary(
+                    deviceId: env.deviceId,
+                    deviceName: env.deviceName,
+                    updatedAt: Date(timeIntervalSince1970: env.updatedAt),
+                    sizeBytes: data.count
+                ))
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        switch result {
+        case .success(let summary):
+            remoteSummary = summary
+            if let summary {
+                if summary.deviceId != myDeviceId && summary.updatedAt.timeIntervalSince1970 > lastPush + 2 {
+                    pendingRemoteUpdate = summary
+                    lastStatusMessage = "Newer save available from \(summary.deviceName)"
+                } else {
+                    lastStatusMessage = "Up to date (\(summary.updatedAt.formatted(date: .abbreviated, time: .shortened)))"
+                }
+            } else {
+                lastStatusMessage = "Ready — no cloud snapshot yet"
+            }
+        case .failure(let err):
+            lastStatusMessage = "Sync check failed: \(err.localizedDescription)"
+        }
+    }
+
+    /// Uploads the exported SugarCube WebView state JSON to the linked iCloud Drive folder.
+    func pushSnapshot(payloadJSON: String, force: Bool = false) async -> Bool {
+        guard isConfigured, let resolved = resolveSyncFolder() else {
+            lastStatusMessage = "Link an iCloud Drive folder first"
+            return false
+        }
+
+        // Guard against clobbering cloud saves with an empty brand-new install unless forced
+        if !force && !Self.payloadContainsSaveData(payloadJSON) {
+            lastStatusMessage = "Skipped push: no local save data found yet"
+            return false
+        }
+
+        isSyncing = true
+        defer { isSyncing = false }
+
+        let now = Date().timeIntervalSince1970
+        let envelope = CloudSyncEnvelope(
+            schemaVersion: 1,
+            bundleIdentifier: bundleId,
+            deviceId: deviceId,
+            deviceName: deviceName,
+            updatedAt: now,
+            payloadJSON: payloadJSON
+        )
+
+        guard let encoded = try? JSONEncoder().encode(envelope) else {
+            lastStatusMessage = "Failed to encode cloud snapshot"
+            return false
+        }
+
+        let filename = snapshotFilename
+        let writeResult: Result<Int, Error> = await Task.detached(priority: .utility) {
+            defer {
+                if resolved.needsStopAccess {
+                    resolved.url.stopAccessingSecurityScopedResource()
+                }
+            }
+            let snapshotURL = resolved.url.appendingPathComponent(filename)
+            let coordinator = NSFileCoordinator()
+            var coordError: NSError?
+            var writeError: Error?
+            coordinator.coordinate(writingItemAt: snapshotURL, options: .forReplacing, error: &coordError) { target in
+                do {
+                    try encoded.write(to: target, options: .atomic)
+                } catch {
+                    writeError = error
+                }
+            }
+            if let coordError { return .failure(coordError) }
+            if let writeError { return .failure(writeError) }
+            return .success(encoded.count)
+        }.value
+
+        switch writeResult {
+        case .success(let bytes):
+            UserDefaults.standard.set(now, forKey: Keys.lastLocalPush)
+            lastSyncedAt = Date(timeIntervalSince1970: now)
+            remoteSummary = CloudRemoteSummary(
+                deviceId: deviceId,
+                deviceName: deviceName,
+                updatedAt: Date(timeIntervalSince1970: now),
+                sizeBytes: bytes
+            )
+            pendingRemoteUpdate = nil
+            lastStatusMessage = "Synced to iCloud Drive (\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)))"
+            return true
+        case .failure(let err):
+            lastStatusMessage = "Push failed: \(err.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Downloads the remote snapshot JSON payload so the WebView can restore IndexedDB + localStorage.
+    func pullSnapshotPayload() async -> Result<CloudSyncEnvelope, Error> {
+        guard isConfigured, let resolved = resolveSyncFolder() else {
+            return .failure(NSError(domain: "DoLCloudSync", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "No iCloud Drive folder is linked."
+            ]))
+        }
+
+        isSyncing = true
+        defer { isSyncing = false }
+
+        let filename = snapshotFilename
+        let readResult: Result<CloudSyncEnvelope, Error> = await Task.detached(priority: .utility) {
+            defer {
+                if resolved.needsStopAccess {
+                    resolved.url.stopAccessingSecurityScopedResource()
+                }
+            }
+            let snapshotURL = resolved.url.appendingPathComponent(filename)
+            try? FileManager.default.startDownloadingUbiquitousItem(at: snapshotURL)
+
+            let coordinator = NSFileCoordinator()
+            var coordError: NSError?
+            var data: Data?
+            var readErr: Error?
+            coordinator.coordinate(readingItemAt: snapshotURL, options: [], error: &coordError) { url in
+                do {
+                    data = try Data(contentsOf: url)
+                } catch {
+                    readErr = error
+                }
+            }
+            if let coordError { return .failure(coordError) }
+            if let readErr { return .failure(readErr) }
+            guard let data else {
+                return .failure(NSError(domain: "DoLCloudSync", code: 2, userInfo: [
+                    NSLocalizedDescriptionKey: "No cloud save snapshot found in linked folder."
+                ]))
+            }
+            do {
+                let env = try JSONDecoder().decode(CloudSyncEnvelope.self, from: data)
+                return .success(env)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        if case .success(let env) = readResult {
+            UserDefaults.standard.set(env.updatedAt, forKey: Keys.lastLocalPush)
+            lastSyncedAt = Date()
+            pendingRemoteUpdate = nil
+            remoteSummary = CloudRemoteSummary(
+                deviceId: env.deviceId,
+                deviceName: env.deviceName,
+                updatedAt: Date(timeIntervalSince1970: env.updatedAt),
+                sizeBytes: env.payloadJSON.utf8.count
+            )
+            lastStatusMessage = "Restored save from \(env.deviceName)"
+        } else if case .failure(let err) = readResult {
+            lastStatusMessage = "Restore failed: \(err.localizedDescription)"
+        }
+
+        return readResult
+    }
+
+    private static func payloadContainsSaveData(_ payloadJSON: String) -> Bool {
+        guard let data = payloadJSON.data(using: .utf8),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return false
+        }
+        if let ls = root["localStorage"] as? [String: Any], !ls.isEmpty {
+            return true
+        }
+        if let idb = root["indexedDB"] as? [String: Any] {
+            for (_, dbVal) in idb {
+                if let dbObj = dbVal as? [String: Any],
+                   let stores = dbObj["stores"] as? [String: Any] {
+                    for (_, storeVal) in stores {
+                        if let storeObj = storeVal as? [String: Any],
+                           let records = storeObj["records"] as? [Any],
+                           !records.isEmpty {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+}

@@ -1,21 +1,26 @@
 # Degrees of Lewdity iOS (`dol-ios`)
 
-Self-contained unsigned iOS `.ipa` builder and auto-synced AltStore / SideStore source for **Degrees of Lewdity** (`sugarcube-2-ModLoader` and `DoL-Lyra`) with full mod support.
+Self-contained unsigned iOS `.ipa` builder and auto-synced AltStore / SideStore source for **Degrees of Lewdity** (`sugarcube-2-ModLoader` and `DoL-Lyra`) with a built-in **Mod Browser**, **iCloud Drive Save Sync**, and **responsive iPhone / iPad scaling**.
 
 > No game files or assets are committed to this repository. Game releases are fetched from upstream at build time by GitHub Actions or locally via `scripts/build_ipa.sh`.
 
 ## Features
 
-- **AltStore & SideStore ready:** Zero app extensions (uses only 1 App ID and 1 app slot), with an auto-updated AltStore/SideStore source JSON for one-tap updates.
-- **Auto-sync with upstream:** Checks [Lyoko-Jeremie/DoLModLoaderBuild](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild) and [DoL-Lyra/Lyra](https://github.com/DoL-Lyra/Lyra) every 6 hours, builds fresh `.ipa` packages on macOS, publishes a GitHub Release, and updates `altstore/source.json`.
-- **Full `sugarcube-2-ModLoader` support:**
-  - Runs a loopback-only HTTP server (`127.0.0.1`) inside the app so `fetch()`, `IndexedDB`, `localStorage`, and `/img/` work identically to desktop.
-  - Dynamically serves `/modList.json` from your enabled mods in `Files → On My iPhone → Degrees of Lewdity → mods/` in your chosen load order.
-  - Built-in in-game `ModLoaderGui` also works normally.
-- **Native Mod & Save Manager:**
-  - Floating pill button opens a SwiftUI sheet to import `.mod.zip` files, toggle/reorder mods, export saves, inspect JS console errors, and reload the game.
-  - SugarCube's **Save to Disk** writes directly into `Files → On My iPhone → Degrees of Lewdity → saves/` and opens the iOS Share sheet.
-- **No re-signing required for game overrides or mods:** Drop an extracted DoL release into `Files → On My iPhone → Degrees of Lewdity → game/` to override the bundled version at any time.
+- **AltStore & SideStore ready:** Zero app extensions and zero paid Apple Developer entitlements (uses only 1 App ID and 1 app slot on free Apple IDs), with an auto-updated AltStore/SideStore source JSON for one-tap updates.
+- **Built-in 1-Tap Mod Browser:**
+  - Browse a curated, live-updated catalog ([catalog/mods.json](catalog/mods.json)) with search, category chips, and an English-only filter.
+  - Install or update any `.mod.zip` directly from GitHub Releases, or paste any `owner/repo` / direct `.mod.zip` URL for one-tap download.
+  - Automatic ZIP `boot.json` validation, mod name/version inspection, and dependency / load-order warnings.
+  - Still supports manual `.mod.zip` import via Files.app, Share Sheet, or in-game `ModLoaderGui`.
+- **iCloud Drive Save Sync (iPhone ↔ iPad, zero paid entitlements):**
+  - Link any folder in **iCloud Drive** (e.g., `iCloud Drive → DoL Saves`) from the **Saves** tab.
+  - Automatically syncs SugarCube `localStorage` and `IndexedDB` save slots on background/launch, mirrors manual Save-to-Disk exports to `<iCloudFolder>/exports/`, and writes a local safety backup (`saves/backups/`) before every restore.
+- **Responsive iPhone & iPad Scaling:**
+  - Auto-scales typography and layout across iPhone SE, standard/Pro Max iPhones, iPad portrait/landscape, Split View, and Stage Manager.
+  - Comfortable reading measure on iPad (`iPad Comfortable Reading Width`), manual 85%–140% scale override, safe-area inset handling, and Keep Screen Awake toggle.
+- **Streaming Local Server:**
+  - Loopback-only (`127.0.0.1`) HTTP server (`Network.framework`) with 256 KB chunked file streaming (avoids iOS RAM spikes on large `.mod.zip` archives), HTTP `Range` support, dynamic `/modList.json`, and optional disk-backed `/img/` overrides (`img-overrides/`).
+- **Auto-sync with upstream:** Checks [Lyoko-Jeremie/DoLModLoaderBuild](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild) and [DoL-Lyra/Lyra](https://github.com/DoL-Lyra/Lyra) every 6 hours, builds fresh `.ipa` packages, publishes GitHub Releases, and updates `altstore/source.json`.
 
 ## Install via AltStore / SideStore
 
@@ -27,26 +32,31 @@ https://raw.githubusercontent.com/domainus/dol-ios/main/altstore/source.json
 
 Two side-by-side tracks are published (distinct Bundle IDs and loopback ports so both can be installed together):
 
-| Track | App Name | Bundle ID | Upstream Source |
-|---|---|---|---|
-| `modloader` | **Degrees of Lewdity** | `com.domainus.dol` | `Lyoko-Jeremie/DoLModLoaderBuild` |
-| `lyra` | **DoL Lyra** | `com.domainus.dol.lyra` | `DoL-Lyra/Lyra` |
+| Track | App Name | Language | Bundle ID | Upstream Source |
+|---|---|---|---|---|
+| `modloader` | **Degrees of Lewdity** | **English** (vanilla + ModLoader) | `com.domainus.dol` | `Lyoko-Jeremie/DoLModLoaderBuild` |
+| `lyra` | **DoL Lyra (CN Pack)** | Chinese (`ModI18N` bundled; disable `ModI18N` in Mod Manager for English) | `com.domainus.dol.lyra` | `DoL-Lyra/Lyra` |
 
 Or download an `.ipa` manually from [Releases](https://github.com/domainus/dol-ios/releases) and open it in SideStore / AltStore.
 
-## Adding Mods on iOS
+## Installing Mods on iOS
 
-You can install `.mod.zip` / `.zip` mods in any of three ways:
-
-1. **In-app manager:** Tap the floating pill in the top-right corner → **Mods** → **Import .mod.zip / .zip** → toggle/reorder → **Reload**.
-2. **iOS Files app:** Copy `.mod.zip` files into **On My iPhone → Degrees of Lewdity → mods/**, then tap **Reload** in the in-app manager.
+1. **Mod Browser (Easiest):** Tap the floating pill → **Browse** → search/filter → tap **Install** (or tap **URL / GitHub** to paste any GitHub repo or `.mod.zip` link) → tap **Reload**.
+2. **Files App:** Copy `.mod.zip` files into **On My iPhone → Degrees of Lewdity → mods/**, then tap **Reload**.
 3. **Share Sheet:** Tap any `.mod.zip` in Safari or Files → **Share** → **Degrees of Lewdity**.
 
-> **Note for DoL Lyra:** Lyra already integrates sprite packs. Do not add `GameOriginalImagePack.mod.zip` on top of Lyra builds.
+> **Note for DoL Lyra:** Lyra already integrates sprite packs. Do not enable `GameOriginalImagePack.mod.zip` on top of Lyra builds.
+
+## Setting Up iCloud Drive Save Sync
+
+1. Open the floating pill → **Saves** → **Link iCloud Drive Folder**.
+2. Pick (or create) a folder in **iCloud Drive** (e.g., `iCloud Drive → DoL Saves`).
+3. Repeat on your other device (e.g., iPad) pointing to the **same** iCloud Drive folder.
+4. Saves automatically sync when you background the app, and you'll get a one-tap **Restore** banner when another device uploads a newer save.
 
 ## Disk-Backed Image Overrides (Low-RAM Option)
 
-Large `ImageLoaderHook` packs held in JS memory can hit iOS WebKit's memory limit on older devices. To serve replacement images directly from disk instead of JS memory, copy replacement files under:
+Large `ImageLoaderHook` packs held in JS memory can hit iOS WebKit's memory cap on older devices. To serve replacement images directly from disk instead of JS memory, place files under:
 
 ```text
 Files → On My iPhone → Degrees of Lewdity → img-overrides/
@@ -75,4 +85,4 @@ Use the **Build Custom IPA** workflow (`Actions → Build Custom IPA → Run wor
 
 ## License
 
-The iOS wrapper and build scripts in this repository are MIT-licensed. *Degrees of Lewdity*, *sugarcube-2-ModLoader*, and *DoL-Lyra* belong to their respective authors and are fetched dynamically at build time.
+The iOS wrapper and build scripts in this repository are MIT-licensed. *Degrees of Lewdity*, *sugarcube-2-ModLoader*, *DoL-Lyra*, and cataloged community mods belong to their respective authors and are fetched dynamically at build/install time.

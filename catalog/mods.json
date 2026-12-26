@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-26T21:45:00Z",
+  "mods": [
+    {
+      "id": "enemy-stats-display",
+      "name": "Enemy Stats Display",
+      "author": "DGCK81LNN",
+      "category": "QoL",
+      "languages": ["en"],
+      "summary": "Displays detailed enemy stats during combat encounters (English build).",
+      "githubRepo": "DGCK81LNN/dol-enemy-stats-display-mod",
+      "assetRegex": "^LNN_Enemy_Stats_Display_v.*\\.mod\\.zip$",
+      "homepageURL": "https://github.com/DGCK81LNN/dol-enemy-stats-display-mod",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "bccm",
+      "name": "Better Cheat Command Management",
+      "author": "Tony70124",
+      "category": "Cheats",
+      "languages": ["en", "zh"],
+      "summary": "Streamlined in-game cheat command manager and quick toggles for DoL.",
+      "githubRepo": "Tony70124/BetterCheatCommandManagement-for-DOL",
+      "assetRegex": "^BCCM.*\\.zip$",
+      "homepageURL": "https://github.com/Tony70124/BetterCheatCommandManagement-for-DOL",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "cheat-extended",
+      "name": "Cheat Extended",
+      "author": "chris81605",
+      "category": "Cheats",
+      "languages": ["en", "zh"],
+      "summary": "Expanded cheat menu with stats, clothing, NPC, and event controls.",
+      "githubRepo": "chris81605/Degrees-of-Lewdity_Cheat_Extended",
+      "assetRegex": "cheat_extended\\.mod\\.zip$",
+      "homepageURL": "https://github.com/chris81605/Degrees-of-Lewdity_Cheat_Extended",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "doli",
+      "name": "D.O.L.I (AI Agent Mod)",
+      "author": "ArsNativa",
+      "category": "Gameplay",
+      "languages": ["en"],
+      "summary": "Adds LLM-powered dynamic dialogue and AI agent features to Degrees of Lewdity.",
+      "githubRepo": "ArsNativa/Degrees-of-Lewdity-Intelligence",
+      "assetRegex": "DOLI\\.mod\\.zip$",
+      "homepageURL": "https://github.com/ArsNativa/Degrees-of-Lewdity-Intelligence",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "phone-mod",
+      "name": "Phone Mod",
+      "author": "HCPTangHY",
+      "category": "Gameplay",
+      "languages": ["en", "zh"],
+      "summary": "Adds an interactive smartphone interface with messaging and extra apps.",
+      "githubRepo": "HCPTangHY/DOL-PhoneMod",
+      "assetRegex": "PhoneMod.*\\.mod\\.zip$",
+      "homepageURL": "https://github.com/HCPTangHY/DOL-PhoneMod",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "more-love-interests",
+      "name": "More Love Interests",
+      "author": "Nephthelana",
+      "category": "Gameplay",
+      "languages": ["en", "zh"],
+      "summary": "Removes the 3-partner limit so you can have more active love interests.",
+      "githubRepo": "Nephthelana/DoL-More-Love-Interests-Mod",
+      "assetRegex": "More\\.Love\\.Interests.*\\.mod\\.zip$",
+      "homepageURL": "https://github.com/Nephthelana/DoL-More-Love-Interests-Mod",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "npc-avatars",
+      "name": "NPC Avatars",
+      "author": "Eudemonism00",
+      "category": "Visuals",
+      "languages": ["en", "zh"],
+      "summary": "Displays small character portrait avatars alongside NPCs.",
+      "githubRepo": "Eudemonism00/DOL-NPC-Avatars-Mod",
+      "assetRegex": "NPC\\.Avatars.*\\.mod\\.zip$",
+      "homepageURL": "https://github.com/Eudemonism00/DOL-NPC-Avatars-Mod",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "maplebirch-framework",
+      "name": "Maplebirch Framework",
+      "author": "MaplebirchLeaf",
+      "category": "Frameworks",
+      "languages": ["en", "zh"],
+      "summary": "Shared ModLoader 2.x framework required by Maplebirch story expansion mods.",
+      "githubRepo": "MaplebirchLeaf/SCML-DOL-maplebirchFramework",
+      "assetRegex": "maplebirch.*\\.mod\\.zip$",
+      "homepageURL": "https://github.com/MaplebirchLeaf/SCML-DOL-maplebirchFramework",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "combat-status-display",
+      "name": "Combat Status Display",
+      "author": "DoL-Lyra",
+      "category": "QoL",
+      "languages": ["en", "zh"],
+      "summary": "Compact combat HUD showing live combat state and status indicators.",
+      "githubRepo": "DoL-Lyra/CombatStatusDisplay",
+      "assetRegex": "CombatStatusDisplay.*\\.mod\\.zip$",
+      "homepageURL": "https://github.com/DoL-Lyra/CombatStatusDisplay",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "lyra-cheat",
+      "name": "Lyra Cheat Shortcut",
+      "author": "DoL-Lyra",
+      "category": "Cheats",
+      "languages": ["en", "zh"],
+      "summary": "Lightweight quick-access cheat module from the DoL-Lyra project.",
+      "githubRepo": "DoL-Lyra/Cheat",
+      "assetRegex": "Cheat-Lyra.*\\.mod\\.zip$",
+      "homepageURL": "https://github.com/DoL-Lyra/Cheat",
+      "recommendedFor": "all"
+    },
+    {
+      "id": "game-original-image-pack",
+      "name": "Game Original Image Pack",
+      "author": "Lyoko-Jeremie",
+      "category": "Visuals",
+      "languages": ["en"],
+      "summary": "Baseline original DoL image pack for ModLoader image hooks. Do NOT use on DoL Lyra.",
+      "githubRepo": "Lyoko-Jeremie/DoLModLoaderBuild",
+      "assetRegex": "^GameOriginalImagePack\\.mod\\.zip$",
+      "homepageURL": "https://github.com/Lyoko-Jeremie/DoLModLoaderBuild",
+      "recommendedFor": "modloader-only"
+    }
+  ]
+}

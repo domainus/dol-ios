@@ -10,7 +10,11 @@ struct ActivityView: UIViewControllerRepresentable {
     let url: URL
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = vc.popoverPresentationController {
+            popover.permittedArrowDirections = []
+        }
+        return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
@@ -19,121 +23,204 @@ struct ActivityView: UIViewControllerRepresentable {
 struct ContentView: View {
     @ObservedObject var modStore: ModStore
     @ObservedObject var logStore: ConsoleLogStore
+    @ObservedObject var catalog: ModCatalogService
+    @ObservedObject var cloudSync: CloudSyncManager
+    @ObservedObject var displaySettings: DisplaySettings
+    @ObservedObject var webBridge: WebViewBridge
     let server: LocalGameServer
+
+    @Environment(\.horizontalSizeClass) private var hSizeClass
+    @AppStorage("dol.hud.relX") private var hudRelX: Double = 0.92
+    @AppStorage("dol.hud.relY") private var hudRelY: Double = 0.08
 
     @State private var reloadToken = UUID()
     @State private var showingControlSheet = false
     @State private var shareItem: ShareSheetItem?
-    @State private var buttonOffset: CGSize = .zero
-    @GestureState private var dragDelta: CGSize = .zero
+    @State private var isDraggingHUD = false
+    @State private var dragOffset: CGSize = .zero
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color(red: 0.067, green: 0.075, blue: 0.102)
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            let safeSize = geo.size
+            let effectiveScale = displaySettings.effectiveScale(for: safeSize.width)
+            let pillPos = clampedHUDPoint(in: safeSize)
 
-            WebViewContainer(
-                url: server.baseURL,
-                reloadToken: reloadToken,
-                modStore: modStore,
-                logStore: logStore,
-                onSavedFile: { url in
-                    shareItem = ShareSheetItem(url: url)
-                }
-            )
-            .ignoresSafeArea(.container, edges: .bottom)
+            ZStack {
+                Color(red: 0.067, green: 0.075, blue: 0.102)
+                    .ignoresSafeArea()
 
-            // Subtle draggable floating pill to open Mod & Save Manager
-            Button {
-                showingControlSheet = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: modStore.pendingReload ? "arrow.clockwise.circle.fill" : "slider.horizontal.3")
-                        .font(.system(size: 13, weight: .semibold))
-                    if !modStore.mods.isEmpty {
-                        Text("\(modStore.mods.filter(\.enabled).count)")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                WebViewContainer(
+                    url: server.baseURL,
+                    reloadToken: reloadToken,
+                    effectiveScale: effectiveScale,
+                    iPadReadingLayout: displaySettings.iPadReadingLayout,
+                    modStore: modStore,
+                    logStore: logStore,
+                    bridge: webBridge,
+                    onSavedFile: { url in
+                        cloudSync.mirrorExportedSave(fileURL: url)
+                        if displaySettings.autoShareExports {
+                            shareItem = ShareSheetItem(url: url)
+                        }
                     }
-                }
-                .foregroundStyle(.white.opacity(0.9))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            modStore.pendingReload ? Color.accentColor : Color.white.opacity(0.2),
-                            lineWidth: 1
-                        )
                 )
-            }
-            .padding(.top, 8)
-            .padding(.trailing, 10)
-            .offset(
-                x: buttonOffset.width + dragDelta.width,
-                y: buttonOffset.height + dragDelta.height
-            )
-            .gesture(
-                DragGesture()
-                    .updating($dragDelta) { value, state, _ in
-                        state = value.translation
-                    }
-                    .onEnded { value in
-                        buttonOffset.width += value.translation.width
-                        buttonOffset.height += value.translation.height
-                    }
-            )
-            .accessibilityLabel("Open DoL Mod and Save Manager")
+                .ignoresSafeArea(.container, edges: .bottom)
 
-            if let banner = modStore.statusBanner {
+                // Draggable, edge-snapping, viewport-clamped floating manager pill
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showingControlSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: modStore.pendingReload ? "arrow.clockwise.circle.fill" : "slider.horizontal.3")
+                            .font(.system(size: hSizeClass == .regular ? 15 : 13, weight: .semibold))
+                        if !modStore.mods.isEmpty {
+                            Text("\(modStore.mods.filter(\.enabled).count)")
+                                .font(.system(size: hSizeClass == .regular ? 12 : 11, weight: .bold, design: .rounded))
+                        }
+                        if cloudSync.pendingRemoteUpdate != nil {
+                            Circle()
+                                .fill(Color.cyan)
+                                .frame(width: 7, height: 7)
+                        }
+                    }
+                    .foregroundStyle(.white.opacity(0.95))
+                    .padding(.horizontal, hSizeClass == .regular ? 13 : 10)
+                    .padding(.vertical, hSizeClass == .regular ? 9 : 7)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                modStore.pendingReload ? Color.accentColor : Color.white.opacity(0.22),
+                                lineWidth: 1
+                            )
+                    )
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                }
+                .opacity((isDraggingHUD || modStore.pendingReload || cloudSync.pendingRemoteUpdate != nil) ? 1.0 : 0.62)
+                .position(
+                    x: min(max(36, pillPos.x + dragOffset.width), max(36, safeSize.width - 36)),
+                    y: min(max(24, pillPos.y + dragOffset.height), max(24, safeSize.height - 32))
+                )
+                .gesture(
+                    DragGesture(minimumDistance: 6)
+                        .onChanged { value in
+                            isDraggingHUD = true
+                            dragOffset = value.translation
+                        }
+                        .onEnded { value in
+                            let finalX = min(max(36, pillPos.x + value.translation.width), max(36, safeSize.width - 36))
+                            let finalY = min(max(24, pillPos.y + value.translation.height), max(24, safeSize.height - 32))
+                            // Snap gently to the nearer left or right edge so the pill stays out of passage text
+                            let snappedX: CGFloat = finalX < safeSize.width * 0.5 ? 40 : max(40, safeSize.width - 40)
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                hudRelX = safeSize.width > 0 ? Double(snappedX / safeSize.width) : 0.92
+                                hudRelY = safeSize.height > 0 ? Double(finalY / safeSize.height) : 0.08
+                                dragOffset = .zero
+                                isDraggingHUD = false
+                            }
+                        }
+                )
+                .accessibilityLabel("Open DoL Mod and Save Manager")
+
+                // Bottom toast banner (save export / mod installed / newer iCloud save)
                 VStack {
                     Spacer()
-                    HStack(spacing: 10) {
-                        Text(banner)
-                            .font(.caption)
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                        if modStore.pendingReload {
-                            Button("Reload") {
-                                reloadGame()
+                    if let remote = cloudSync.pendingRemoteUpdate {
+                        HStack(spacing: 10) {
+                            Image(systemName: "icloud.and.arrow.down.fill")
+                                .foregroundStyle(.cyan)
+                            Text("Newer iCloud save from \(remote.deviceName)")
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                            Button("Restore") {
+                                Task { await pullFromCloud() }
                             }
                             .font(.caption.bold())
                             .buttonStyle(.borderedProminent)
                             .controlSize(.mini)
+                            Button {
+                                cloudSync.pendingRemoteUpdate = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
                         }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color.black.opacity(0.82), in: Capsule())
-                    .padding(.bottom, 20)
-                    .onTapGesture {
-                        modStore.statusBanner = nil
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color.black.opacity(0.86), in: Capsule())
+                        .padding(.bottom, 18)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if let banner = modStore.statusBanner {
+                        HStack(spacing: 10) {
+                            Text(banner)
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                            if let saveURL = modStore.latestExportedSaveURL, banner.hasPrefix("Saved to Files") {
+                                Button("Share") {
+                                    shareItem = ShareSheetItem(url: saveURL)
+                                }
+                                .font(.caption.bold())
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.mini)
+                            } else if modStore.pendingReload {
+                                Button("Reload") {
+                                    reloadGame()
+                                }
+                                .font(.caption.bold())
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.mini)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Color.black.opacity(0.86), in: Capsule())
+                        .padding(.bottom, 18)
+                        .onTapGesture {
+                            modStore.statusBanner = nil
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .animation(.easeInOut(duration: 0.2), value: modStore.statusBanner)
+                .animation(.easeInOut(duration: 0.2), value: cloudSync.pendingRemoteUpdate)
+            }
+            .sheet(isPresented: $showingControlSheet) {
+                ControlSheetView(
+                    modStore: modStore,
+                    logStore: logStore,
+                    catalog: catalog,
+                    cloudSync: cloudSync,
+                    displaySettings: displaySettings,
+                    viewportWidth: safeSize.width,
+                    onReload: reloadGame,
+                    onShareFile: { url in
+                        showingControlSheet = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            shareItem = ShareSheetItem(url: url)
+                        }
+                    },
+                    onPushCloudSync: { force in
+                        await pushToCloud(force: force)
+                    },
+                    onPullCloudSync: {
+                        await pullFromCloud()
+                    }
+                )
+                .presentationDetents(hSizeClass == .regular ? [.large] : [.medium, .large])
+            }
+            .sheet(item: $shareItem) { item in
+                ActivityView(url: item.url)
+                    .presentationDetents([.medium, .large])
             }
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showingControlSheet) {
-            ControlSheetView(
-                modStore: modStore,
-                logStore: logStore,
-                onReload: reloadGame,
-                onShareFile: { url in
-                    showingControlSheet = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        shareItem = ShareSheetItem(url: url)
-                    }
-                }
-            )
-        }
-        .sheet(item: $shareItem) { item in
-            ActivityView(url: item.url)
-                .presentationDetents([.medium, .large])
-        }
         .onChange(of: modStore.statusBanner) { newValue in
             guard newValue != nil else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) {
                 if modStore.statusBanner == newValue {
                     withAnimation {
                         modStore.statusBanner = nil
@@ -143,21 +230,53 @@ struct ContentView: View {
         }
     }
 
+    private func clampedHUDPoint(in size: CGSize) -> CGPoint {
+        let x = min(max(36, CGFloat(hudRelX) * size.width), max(36, size.width - 36))
+        let y = min(max(24, CGFloat(hudRelY) * size.height), max(24, size.height - 32))
+        return CGPoint(x: x, y: y)
+    }
+
     private func reloadGame() {
         modStore.refresh()
-        syncServerConfig()
         server.ensureRunning()
         modStore.pendingReload = false
         modStore.statusBanner = nil
         reloadToken = UUID()
     }
 
-    func syncServerConfig() {
-        server.updateConfig(ServerRouteConfig(
-            activeGameRoot: modStore.activeGameRootURL(),
-            modsDirectory: modStore.modsDirectoryURL,
-            imgOverridesDirectory: modStore.imgOverridesDirectoryURL,
-            enabledMods: modStore.enabledModFilenames()
-        ))
+    private func pushToCloud(force: Bool) async {
+        do {
+            let payload = try await webBridge.exportCloudState()
+            let ok = await cloudSync.pushSnapshot(payloadJSON: payload, force: force)
+            if ok {
+                modStore.statusBanner = "Saves synced to iCloud Drive"
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
+        } catch {
+            modStore.statusBanner = "iCloud push failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func pullFromCloud() async {
+        // Safety backup of current local state before overwriting
+        if let currentPayload = try? await webBridge.exportCloudState(),
+           let data = currentPayload.data(using: .utf8) {
+            modStore.writePreSyncBackup(data)
+        }
+
+        let result = await cloudSync.pullSnapshotPayload()
+        switch result {
+        case .success(let envelope):
+            do {
+                try await webBridge.importCloudState(payloadJSON: envelope.payloadJSON)
+                modStore.statusBanner = "Restored saves from \(envelope.deviceName)"
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                reloadGame()
+            } catch {
+                modStore.statusBanner = "Restore import failed: \(error.localizedDescription)"
+            }
+        case .failure(let err):
+            modStore.statusBanner = err.localizedDescription
+        }
     }
 }

@@ -151,10 +151,11 @@ def build_source(repo: str, branch: str, releases: list[dict]) -> dict:
             make_app(
                 name="Degrees of Lewdity",
                 bundle_id="com.domainus.dol",
-                subtitle="SugarCube 2 ModLoader edition with Files.app mod support",
+                subtitle="English DoL + ModLoader with built-in Mod Browser & iCloud Save Sync",
                 description=(
-                    "Degrees of Lewdity packaged with sugarcube-2-ModLoader inside a native iOS WKWebView shell. "
-                    "Drop .mod.zip files in Files -> On My iPhone -> Degrees of Lewdity -> mods/ or import them in-app."
+                    "English Degrees of Lewdity packaged with sugarcube-2-ModLoader inside a native iPhone/iPad shell. "
+                    "Includes a 1-tap Mod Browser (curated catalog + any GitHub repo/URL), Files.app mod management, "
+                    "responsive iPad scaling, and iCloud Drive save sync."
                 ),
                 icon_url=f"{raw_base}/altstore/icon.png",
                 tint_color="#8D7DF1",
@@ -165,12 +166,13 @@ def build_source(repo: str, branch: str, releases: list[dict]) -> dict:
     if lyra_versions:
         apps.append(
             make_app(
-                name="DoL Lyra",
+                name="DoL Lyra (CN Pack)",
                 bundle_id="com.domainus.dol.lyra",
-                subtitle="DoL-Lyra integrated edition with Files.app mod support",
+                subtitle="Chinese-localized Lyra modpack (disable ModI18N in Mod Manager for English)",
                 description=(
-                    "Degrees of Lewdity (DoL-Lyra build) packaged inside a native iOS WKWebView shell with full "
-                    "ModLoader and Files.app mod & save support."
+                    "Degrees of Lewdity DoL-Lyra integrated modpack (Chinese localization ModI18N enabled by default; "
+                    "disable ModI18N in the in-game Mod Manager to switch to English). Includes built-in Mod Browser, "
+                    "responsive iPad scaling, and iCloud Drive save sync."
                 ),
                 icon_url=f"{raw_base}/altstore/icon-lyra.png",
                 tint_color="#4AA8F0",

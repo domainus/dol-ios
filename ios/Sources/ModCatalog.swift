@@ -1,0 +1,384 @@
+import Foundation
+import SwiftUI
+
+struct CatalogDocument: Codable {
+    let schemaVersion: Int
+    let updatedAt: String?
+    let mods: [CatalogModItem]
+}
+
+struct CatalogModItem: Identifiable, Codable, Equatable {
+    let id: String
+    let name: String
+    let author: String
+    let category: String
+    let languages: [String]
+    let summary: String
+    let githubRepo: String?
+    let assetRegex: String?
+    let directURL: String?
+    let homepageURL: String?
+    let recommendedFor: String?
+
+    var supportsEnglish: Bool {
+        languages.contains { $0.lowercased() == "en" }
+    }
+}
+
+struct GitHubReleaseAsset: Identifiable, Codable, Equatable {
+    let name: String
+    let size: Int64
+    let browser_download_url: String
+
+    var id: String { name }
+}
+
+struct GitHubReleaseInfo: Codable {
+    let tag_name: String
+    let html_url: String?
+    let assets: [GitHubReleaseAsset]
+}
+
+@MainActor
+final class ModCatalogService: ObservableObject {
+    static let defaultCatalogURL = "https://raw.githubusercontent.com/domainus/dol-ios/main/catalog/mods.json"
+    private static let customCatalogKey = "dol.catalog.customURL"
+    private static let userAgent = "OpenAI File Downloader, XaiImageApiFetch/1.0"
+
+    @Published private(set) var items: [CatalogModItem] = ModCatalogService.fallbackItems
+    @Published private(set) var isLoadingCatalog: Bool = false
+    @Published private(set) var installingIds: Set<String> = []
+    @Published private(set) var latestTagsByRepo: [String: String] = [:]
+    @Published var catalogError: String?
+    @Published var customCatalogURL: String {
+        didSet {
+            UserDefaults.standard.set(customCatalogURL, forKey: Self.customCatalogKey)
+        }
+    }
+
+    init() {
+        self.customCatalogURL = UserDefaults.standard.string(forKey: Self.customCatalogKey) ?? ""
+    }
+
+    func fetchCatalog() async {
+        isLoadingCatalog = true
+        catalogError = nil
+        defer { isLoadingCatalog = false }
+
+        let urlString = customCatalogURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.defaultCatalogURL
+            : customCatalogURL.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard let url = URL(string: urlString) else {
+            catalogError = "Invalid catalog URL."
+            return
+        }
+
+        do {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            req.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw NSError(domain: "DoLCatalog", code: http.statusCode, userInfo: [
+                    NSLocalizedDescriptionKey: "Catalog returned HTTP \(http.statusCode)"
+                ])
+            }
+            let decoded = try JSONDecoder().decode(CatalogDocument.self, from: data)
+            if !decoded.mods.isEmpty {
+                items = decoded.mods
+            }
+        } catch {
+            // Keep bundled fallback catalog usable offline
+            catalogError = "Using offline catalog (\(error.localizedDescription))"
+        }
+    }
+
+    func fetchLatestRelease(repo: String) async throws -> GitHubReleaseInfo {
+        let cleaned = Self.normalizeGitHubRepo(repo)
+        guard let url = URL(string: "https://api.github.com/repos/\(cleaned)/releases/latest") else {
+            throw NSError(domain: "DoLCatalog", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid GitHub repository: \(repo)"
+            ])
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        req.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(domain: "DoLCatalog", code: http.statusCode, userInfo: [
+                NSLocalizedDescriptionKey: "GitHub API returned HTTP \(http.statusCode) for \(cleaned)"
+            ])
+        }
+        let info = try JSONDecoder().decode(GitHubReleaseInfo.self, from: data)
+        latestTagsByRepo[cleaned.lowercased()] = info.tag_name
+        return info
+    }
+
+    func installCatalogMod(_ item: CatalogModItem, into modStore: ModStore) async -> Result<ModEntry, Error> {
+        installingIds.insert(item.id)
+        defer { installingIds.remove(item.id) }
+
+        do {
+            let downloadURLString: String
+            let filename: String
+            var releaseTag: String?
+
+            if let repo = item.githubRepo, !repo.isEmpty {
+                let release = try await fetchLatestRelease(repo: repo)
+                releaseTag = release.tag_name
+                let zips = release.assets.filter { $0.name.lowercased().hasSuffix(".zip") }
+                guard !zips.isEmpty else {
+                    throw NSError(domain: "DoLCatalog", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: "No .zip mod asset found in \(repo)@\(release.tag_name)"
+                    ])
+                }
+                let chosen: GitHubReleaseAsset
+                if let pattern = item.assetRegex, !pattern.isEmpty,
+                   let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+                   let matched = zips.first(where: { asset in
+                       let range = NSRange(asset.name.startIndex..., in: asset.name)
+                       return regex.firstMatch(in: asset.name, range: range) != nil
+                   }) {
+                    chosen = matched
+                } else {
+                    chosen = zips.first(where: { $0.name.lowercased().hasSuffix(".mod.zip") }) ?? zips[0]
+                }
+                downloadURLString = chosen.browser_download_url
+                filename = chosen.name
+            } else if let direct = item.directURL, !direct.isEmpty, let url = URL(string: direct) {
+                downloadURLString = direct
+                filename = url.lastPathComponent.isEmpty ? "\(item.id).mod.zip" : url.lastPathComponent
+            } else {
+                throw NSError(domain: "DoLCatalog", code: 3, userInfo: [
+                    NSLocalizedDescriptionKey: "Catalog item has no download source."
+                ])
+            }
+
+            let data = try await downloadBytes(from: downloadURLString)
+            return modStore.installDownloadedMod(
+                data: data,
+                filename: filename,
+                catalogId: item.id,
+                githubRepo: item.githubRepo,
+                releaseTag: releaseTag
+            )
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func installDirectURL(
+        _ urlString: String,
+        filenameOverride: String? = nil,
+        githubRepo: String? = nil,
+        releaseTag: String? = nil,
+        into modStore: ModStore
+    ) async -> Result<ModEntry, Error> {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), url.scheme == "https" || url.scheme == "http" else {
+            return .failure(NSError(domain: "DoLCatalog", code: 4, userInfo: [
+                NSLocalizedDescriptionKey: "Please enter a valid http(s) URL or GitHub owner/repo."
+            ]))
+        }
+        do {
+            let data = try await downloadBytes(from: trimmed)
+            var name = filenameOverride ?? url.lastPathComponent
+            if name.isEmpty || !name.lowercased().hasSuffix(".zip") {
+                name = (name.isEmpty ? "downloaded-mod" : name) + ".mod.zip"
+            }
+            return modStore.installDownloadedMod(
+                data: data,
+                filename: name,
+                githubRepo: githubRepo,
+                releaseTag: releaseTag
+            )
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func downloadBytes(from urlString: String) async throws -> Data {
+        guard let url = URL(string: urlString) else {
+            throw NSError(domain: "DoLCatalog", code: 5, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid download URL."
+            ])
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+        req.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(domain: "DoLCatalog", code: http.statusCode, userInfo: [
+                NSLocalizedDescriptionKey: "Download failed with HTTP \(http.statusCode)"
+            ])
+        }
+        return data
+    }
+
+    static func normalizeGitHubRepo(_ input: String) -> String {
+        var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = s.range(of: "github.com/", options: .caseInsensitive) {
+            s = String(s[range.upperBound...])
+        }
+        let comps = s.split(separator: "/").map(String.init)
+        if comps.count >= 2 {
+            let repo = comps[1].replacingOccurrences(of: ".git", with: "")
+            return "\(comps[0])/\(repo)"
+        }
+        return s
+    }
+
+    static func looksLikeGitHubRepo(_ input: String) -> Bool {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().contains("github.com/") && !trimmed.lowercased().hasSuffix(".zip") {
+            return true
+        }
+        let parts = trimmed.split(separator: "/")
+        return parts.count == 2 && !trimmed.contains("://") && !trimmed.contains(" ")
+    }
+
+    static let fallbackItems: [CatalogModItem] = [
+        CatalogModItem(
+            id: "enemy-stats-display",
+            name: "Enemy Stats Display",
+            author: "DGCK81LNN",
+            category: "QoL",
+            languages: ["en"],
+            summary: "Displays detailed enemy stats during combat encounters (English build).",
+            githubRepo: "DGCK81LNN/dol-enemy-stats-display-mod",
+            assetRegex: "^LNN_Enemy_Stats_Display_v.*\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/DGCK81LNN/dol-enemy-stats-display-mod",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "bccm",
+            name: "Better Cheat Command Management",
+            author: "Tony70124",
+            category: "Cheats",
+            languages: ["en", "zh"],
+            summary: "Streamlined in-game cheat command manager and quick toggles for DoL.",
+            githubRepo: "Tony70124/BetterCheatCommandManagement-for-DOL",
+            assetRegex: "^BCCM.*\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/Tony70124/BetterCheatCommandManagement-for-DOL",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "cheat-extended",
+            name: "Cheat Extended",
+            author: "chris81605",
+            category: "Cheats",
+            languages: ["en", "zh"],
+            summary: "Expanded cheat menu with stats, clothing, NPC, and event controls.",
+            githubRepo: "chris81605/Degrees-of-Lewdity_Cheat_Extended",
+            assetRegex: "cheat_extended\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/chris81605/Degrees-of-Lewdity_Cheat_Extended",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "doli",
+            name: "D.O.L.I (AI Agent Mod)",
+            author: "ArsNativa",
+            category: "Gameplay",
+            languages: ["en"],
+            summary: "Adds LLM-powered dynamic dialogue and AI agent features to Degrees of Lewdity.",
+            githubRepo: "ArsNativa/Degrees-of-Lewdity-Intelligence",
+            assetRegex: "DOLI\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/ArsNativa/Degrees-of-Lewdity-Intelligence",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "phone-mod",
+            name: "Phone Mod",
+            author: "HCPTangHY",
+            category: "Gameplay",
+            languages: ["en", "zh"],
+            summary: "Adds an interactive smartphone interface with messaging and extra apps.",
+            githubRepo: "HCPTangHY/DOL-PhoneMod",
+            assetRegex: "PhoneMod.*\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/HCPTangHY/DOL-PhoneMod",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "more-love-interests",
+            name: "More Love Interests",
+            author: "Nephthelana",
+            category: "Gameplay",
+            languages: ["en", "zh"],
+            summary: "Removes the 3-partner limit so you can have more active love interests.",
+            githubRepo: "Nephthelana/DoL-More-Love-Interests-Mod",
+            assetRegex: "More\\.Love\\.Interests.*\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/Nephthelana/DoL-More-Love-Interests-Mod",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "npc-avatars",
+            name: "NPC Avatars",
+            author: "Eudemonism00",
+            category: "Visuals",
+            languages: ["en", "zh"],
+            summary: "Displays small character portrait avatars alongside NPCs.",
+            githubRepo: "Eudemonism00/DOL-NPC-Avatars-Mod",
+            assetRegex: "NPC\\.Avatars.*\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/Eudemonism00/DOL-NPC-Avatars-Mod",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "maplebirch-framework",
+            name: "Maplebirch Framework",
+            author: "MaplebirchLeaf",
+            category: "Frameworks",
+            languages: ["en", "zh"],
+            summary: "Shared ModLoader 2.x framework required by Maplebirch story expansion mods.",
+            githubRepo: "MaplebirchLeaf/SCML-DOL-maplebirchFramework",
+            assetRegex: "maplebirch.*\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/MaplebirchLeaf/SCML-DOL-maplebirchFramework",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "combat-status-display",
+            name: "Combat Status Display",
+            author: "DoL-Lyra",
+            category: "QoL",
+            languages: ["en", "zh"],
+            summary: "Compact combat HUD showing live combat state and status indicators.",
+            githubRepo: "DoL-Lyra/CombatStatusDisplay",
+            assetRegex: "CombatStatusDisplay.*\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/DoL-Lyra/CombatStatusDisplay",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "lyra-cheat",
+            name: "Lyra Cheat Shortcut",
+            author: "DoL-Lyra",
+            category: "Cheats",
+            languages: ["en", "zh"],
+            summary: "Lightweight quick-access cheat module from the DoL-Lyra project.",
+            githubRepo: "DoL-Lyra/Cheat",
+            assetRegex: "Cheat-Lyra.*\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/DoL-Lyra/Cheat",
+            recommendedFor: "all"
+        ),
+        CatalogModItem(
+            id: "game-original-image-pack",
+            name: "Game Original Image Pack",
+            author: "Lyoko-Jeremie",
+            category: "Visuals",
+            languages: ["en"],
+            summary: "Baseline original DoL image pack for ModLoader image hooks. Do NOT use on DoL Lyra.",
+            githubRepo: "Lyoko-Jeremie/DoLModLoaderBuild",
+            assetRegex: "^GameOriginalImagePack\\.mod\\.zip$",
+            directURL: nil,
+            homepageURL: "https://github.com/Lyoko-Jeremie/DoLModLoaderBuild",
+            recommendedFor: "modloader-only"
+        ),
+    ]
+}
