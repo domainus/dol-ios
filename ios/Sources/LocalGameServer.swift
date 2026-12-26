@@ -17,13 +17,20 @@ final class LocalGameServer {
         return UInt16(41000 + (hash % 8000))
     }
 
-    private static let streamChunkSize = 256 * 1024 // 256 KB streaming chunks to avoid OOM on large .mod.zip files
+    private static let streamChunkSize = 256 * 1024 // 256 KB chunks for large files (.mod.zip)
+    private static let smallFileThreshold: UInt64 = 256 * 1024
 
     let port: UInt16
+    var onMissingAsset: ((String) -> Void)?
+
     private let listenerQueue = DispatchQueue(label: "com.domainus.dol.server.listener")
     private let connectionQueue = DispatchQueue(label: "com.domainus.dol.server.connections", attributes: .concurrent)
+    private let indexQueue = DispatchQueue(label: "com.domainus.dol.server.index", qos: .utility)
+    private let fileOpenSemaphore = DispatchSemaphore(value: 24) // Stay well under iOS 256 FD limit during sprite bursts
     private let configLock = NSLock()
     private var config: ServerRouteConfig
+    private var caseIndexRootPath: String?
+    private var caseInsensitiveIndex: [String: URL] = [:]
     private var listener: NWListener?
     private var isRunning = false
     private var pendingReadySemaphore: DispatchSemaphore?
@@ -35,18 +42,86 @@ final class LocalGameServer {
     init(port: UInt16 = LocalGameServer.defaultPort, config: ServerRouteConfig) {
         self.port = port
         self.config = config
+        rebuildCaseIndexIfNeeded(for: config.activeGameRoot)
     }
 
     func updateConfig(_ newConfig: ServerRouteConfig) {
         configLock.lock()
         config = newConfig
         configLock.unlock()
+        rebuildCaseIndexIfNeeded(for: newConfig.activeGameRoot)
     }
 
     private func snapshotConfig() -> ServerRouteConfig {
         configLock.lock()
         defer { configLock.unlock() }
         return config
+    }
+
+    private func rebuildCaseIndexIfNeeded(for root: URL?) {
+        let rootPath = root?.standardizedFileURL.path
+        configLock.lock()
+        let alreadyIndexed = (caseIndexRootPath == rootPath)
+        if !alreadyIndexed {
+            caseIndexRootPath = rootPath
+            caseInsensitiveIndex = [:]
+        }
+        configLock.unlock()
+
+        guard !alreadyIndexed, let root else { return }
+        indexQueue.async { [weak self] in
+            let stdRoot = root.standardizedFileURL
+            let prefix = stdRoot.path.hasSuffix("/") ? stdRoot.path : stdRoot.path + "/"
+            var map: [String: URL] = [:]
+            if let enumerator = FileManager.default.enumerator(
+                at: stdRoot,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                for case let fileURL as URL in enumerator {
+                    let stdFile = fileURL.standardizedFileURL
+                    if stdFile.path.hasPrefix(prefix) {
+                        let rel = String(stdFile.path.dropFirst(prefix.count))
+                        map[rel.lowercased()] = stdFile
+                    }
+                }
+            }
+            guard let self else { return }
+            self.configLock.lock()
+            if self.caseIndexRootPath == rootPath {
+                self.caseInsensitiveIndex = map
+            }
+            self.configLock.unlock()
+        }
+    }
+
+    private func lookupCaseInsensitive(relativePath: String, root: URL) -> URL? {
+        let key = relativePath.lowercased()
+        configLock.lock()
+        let cached = caseInsensitiveIndex[key]
+        configLock.unlock()
+        if let cached, FileManager.default.fileExists(atPath: cached.path) {
+            return cached
+        }
+        // Fallback walk by component if index is still building on cold start
+        var current = root.standardizedFileURL
+        for component in relativePath.split(separator: "/").map(String.init) {
+            let direct = current.appendingPathComponent(component)
+            if FileManager.default.fileExists(atPath: direct.path) {
+                current = direct
+                continue
+            }
+            guard let siblings = try? FileManager.default.contentsOfDirectory(atPath: current.path),
+                  let match = siblings.first(where: { $0.caseInsensitiveCompare(component) == .orderedSame }) else {
+                return nil
+            }
+            current = current.appendingPathComponent(match)
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: current.path, isDirectory: &isDir), !isDir.boolValue else {
+            return nil
+        }
+        return current
     }
 
     func start() {
@@ -80,7 +155,6 @@ final class LocalGameServer {
                 _ = self.startLocked(readySemaphore: nil)
                 return
             }
-            // Probe current listener state; if it entered waiting/failed/cancelled, rebind cleanly.
             if let current = self.listener {
                 switch current.state {
                 case .ready:
@@ -194,24 +268,33 @@ final class LocalGameServer {
         }
     }
 
+    private func parseRequestLine(_ line: String) -> (method: String, target: String)? {
+        guard let firstSpace = line.firstIndex(of: " ") else { return nil }
+        let method = String(line[..<firstSpace]).uppercased()
+        let rest = line[line.index(after: firstSpace)...].trimmingCharacters(in: .whitespaces)
+        if let lastSpace = rest.lastIndex(of: " ") {
+            let suffix = rest[rest.index(after: lastSpace)...]
+            if suffix.uppercased().hasPrefix("HTTP/") {
+                let target = String(rest[..<lastSpace])
+                return (method, target)
+            }
+        }
+        return (method, String(rest))
+    }
+
     private func processRequest(headerData: Data, connection: NWConnection) {
         guard let headerString = String(data: headerData, encoding: .utf8) else {
             sendError(connection: connection, status: "400 Bad Request", message: "Invalid HTTP request")
             return
         }
         let lines = headerString.components(separatedBy: "\r\n")
-        guard let firstLine = lines.first else {
-            sendError(connection: connection, status: "400 Bad Request", message: "Empty request")
-            return
-        }
-
-        let parts = firstLine.split(separator: " ", omittingEmptySubsequences: true)
-        guard parts.count >= 2 else {
+        guard let firstLine = lines.first,
+              let parsed = parseRequestLine(firstLine) else {
             sendError(connection: connection, status: "400 Bad Request", message: "Malformed request line")
             return
         }
 
-        let method = String(parts[0]).uppercased()
+        let method = parsed.method
         if method == "OPTIONS" {
             let corsHeaders = """
             HTTP/1.1 204 No Content\r
@@ -221,9 +304,7 @@ final class LocalGameServer {
             Connection: close\r
             \r\n
             """
-            connection.send(content: Data(corsHeaders.utf8), completion: .contentProcessed { _ in
-                connection.cancel()
-            })
+            sendFinalAndDrain(connection: connection, data: Data(corsHeaders.utf8))
             return
         }
 
@@ -244,12 +325,9 @@ final class LocalGameServer {
             }
         }
 
-        let rawTarget = String(parts[1])
+        let rawTarget = parsed.target
         let pathOnly = rawTarget.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawTarget
-        guard let decodedPath = pathOnly.removingPercentEncoding else {
-            sendError(connection: connection, status: "400 Bad Request", message: "Invalid percent encoding")
-            return
-        }
+        let decodedPath = pathOnly.removingPercentEncoding ?? pathOnly
 
         let cfg = snapshotConfig()
 
@@ -279,7 +357,7 @@ final class LocalGameServer {
                 sendError(connection: connection, status: "404 Not Found", message: "Mod not found")
                 return
             }
-            streamFile(fileURL, connection: connection, cacheControl: "no-store", headOnly: headOnly, rangeHeader: rangeHeader)
+            serveFile(fileURL, connection: connection, cacheControl: "no-store", headOnly: headOnly, rangeHeader: rangeHeader)
             return
         }
 
@@ -297,37 +375,54 @@ final class LocalGameServer {
                 )
                 return
             }
-            streamFile(entryURL, connection: connection, cacheControl: "no-store", headOnly: headOnly, rangeHeader: rangeHeader)
+            serveFile(entryURL, connection: connection, cacheControl: "no-store", headOnly: headOnly, rangeHeader: rangeHeader)
+            return
+        }
+
+        // Normalize leading slashes and `.` segments (e.g. `./img/ui/reload.png` -> `img/ui/reload.png`)
+        guard let normalizedRel = normalizeRelativePath(decodedPath) else {
+            sendError(connection: connection, status: "400 Bad Request", message: "Invalid path")
             return
         }
 
         // 4. Optional disk-backed /img/ override layer
-        let trimmedPath = decodedPath.hasPrefix("/") ? String(decodedPath.dropFirst()) : decodedPath
-        if trimmedPath.hasPrefix("img/") {
-            let imgRel = String(trimmedPath.dropFirst("img/".count))
-            if let overrideURL = safeJoin(base: cfg.imgOverridesDirectory, relativePath: imgRel),
-               FileManager.default.fileExists(atPath: overrideURL.path) {
-                streamFile(overrideURL, connection: connection, cacheControl: "public, max-age=3600", headOnly: headOnly, rangeHeader: rangeHeader)
-                return
+        if normalizedRel.hasPrefix("img/") {
+            let imgRel = String(normalizedRel.dropFirst("img/".count))
+            if let overrideURL = safeJoin(base: cfg.imgOverridesDirectory, relativePath: imgRel) {
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: overrideURL.path, isDirectory: &isDir), !isDir.boolValue {
+                    serveFile(overrideURL, connection: connection, cacheControl: "public, max-age=3600", headOnly: headOnly, rangeHeader: rangeHeader)
+                    return
+                }
             }
         }
 
-        // 5. Static game assets from active game root
+        // 5. Static game assets from active game root (with case-insensitive APFS fallback)
         guard let gameRoot = cfg.activeGameRoot,
-              let assetURL = safeJoin(base: gameRoot, relativePath: trimmedPath) else {
+              let directURL = safeJoin(base: gameRoot, relativePath: normalizedRel) else {
             sendError(connection: connection, status: "404 Not Found", message: "Not Found")
             return
         }
 
+        var resolvedAssetURL: URL?
         var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: assetURL.path, isDirectory: &isDir), !isDir.boolValue else {
+        if FileManager.default.fileExists(atPath: directURL.path, isDirectory: &isDir), !isDir.boolValue {
+            resolvedAssetURL = directURL
+        } else if let ciMatch = lookupCaseInsensitive(relativePath: normalizedRel, root: gameRoot) {
+            resolvedAssetURL = ciMatch
+        }
+
+        guard let assetURL = resolvedAssetURL else {
+            if normalizedRel.hasPrefix("img/") {
+                onMissingAsset?(normalizedRel)
+            }
             sendError(connection: connection, status: "404 Not Found", message: "Not Found")
             return
         }
 
         let isHTML = assetURL.pathExtension.lowercased() == "html"
         let cache = isHTML ? "no-store" : "public, max-age=3600"
-        streamFile(assetURL, connection: connection, cacheControl: cache, headOnly: headOnly, rangeHeader: rangeHeader)
+        serveFile(assetURL, connection: connection, cacheControl: cache, headOnly: headOnly, rangeHeader: rangeHeader)
     }
 
     private func buildModList(config: ServerRouteConfig) -> [String] {
@@ -350,12 +445,22 @@ final class LocalGameServer {
         return result
     }
 
+    private func normalizeRelativePath(_ decodedPath: String) -> String? {
+        var parts: [String] = []
+        for seg in decodedPath.split(separator: "/") {
+            let s = String(seg)
+            if s.isEmpty || s == "." { continue }
+            if s == ".." { return nil }
+            parts.append(s)
+        }
+        return parts.joined(separator: "/")
+    }
+
     private func safeJoin(base: URL, relativePath: String) -> URL? {
-        let components = relativePath.split(separator: "/").map(String.init)
-        if components.contains("..") || components.contains(".") {
+        guard let normalized = normalizeRelativePath(relativePath), !normalized.isEmpty else {
             return nil
         }
-        let candidate = base.appendingPathComponent(relativePath).standardizedFileURL
+        let candidate = base.appendingPathComponent(normalized).standardizedFileURL
         let baseStd = base.standardizedFileURL.path
         let candPath = candidate.path
         guard candPath == baseStd || candPath.hasPrefix(baseStd + "/") else {
@@ -385,8 +490,9 @@ final class LocalGameServer {
         return (start, min(end, totalSize - 1))
     }
 
-    /// Streams file contents in 256 KB chunks to prevent RAM spikes on large `.mod.zip` or asset files.
-    private func streamFile(
+    /// Serves small assets in one bounded read (immediately releasing the file descriptor) and streams
+    /// large files (>256 KB, such as `.mod.zip` archives) in 256 KB chunks.
+    private func serveFile(
         _ fileURL: URL,
         connection: NWConnection,
         cacheControl: String,
@@ -426,13 +532,35 @@ final class LocalGameServer {
         header += "Connection: close\r\n\r\n"
 
         if headOnly || lengthToSend == 0 {
-            connection.send(content: Data(header.utf8), completion: .contentProcessed { _ in
-                connection.cancel()
-            })
+            sendFinalAndDrain(connection: connection, data: Data(header.utf8))
             return
         }
 
+        // Fast path for small PNG/CSS/JS sprites: read atomically under semaphore and close FD immediately
+        if totalSize <= Self.smallFileThreshold && startOffset == 0 {
+            fileOpenSemaphore.wait()
+            let fileData: Data?
+            do {
+                fileData = try Data(contentsOf: fileURL)
+            } catch {
+                fileData = nil
+            }
+            fileOpenSemaphore.signal()
+
+            guard let body = fileData else {
+                sendError(connection: connection, status: "500 Internal Server Error", message: "Read error")
+                return
+            }
+            var payload = Data(header.utf8)
+            payload.append(body)
+            sendFinalAndDrain(connection: connection, data: payload)
+            return
+        }
+
+        // Streaming path for large files (.mod.zip, index.html, audio/video)
+        fileOpenSemaphore.wait()
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            fileOpenSemaphore.signal()
             sendError(connection: connection, status: "500 Internal Server Error", message: "Open error")
             return
         }
@@ -442,6 +570,7 @@ final class LocalGameServer {
             }
         } catch {
             try? handle.close()
+            fileOpenSemaphore.signal()
             sendError(connection: connection, status: "500 Internal Server Error", message: "Seek error")
             return
         }
@@ -449,6 +578,7 @@ final class LocalGameServer {
         connection.send(content: Data(header.utf8), completion: .contentProcessed { [weak self] error in
             guard let self, error == nil else {
                 try? handle.close()
+                self?.fileOpenSemaphore.signal()
                 connection.cancel()
                 return
             }
@@ -459,7 +589,8 @@ final class LocalGameServer {
     private func sendNextChunk(handle: FileHandle, remaining: UInt64, connection: NWConnection) {
         if remaining == 0 {
             try? handle.close()
-            connection.cancel()
+            fileOpenSemaphore.signal()
+            finishGracefully(connection: connection)
             return
         }
 
@@ -469,25 +600,80 @@ final class LocalGameServer {
             chunk = (try handle.read(upToCount: toRead)) ?? Data()
         } catch {
             try? handle.close()
+            fileOpenSemaphore.signal()
             connection.cancel()
             return
         }
 
         if chunk.isEmpty {
             try? handle.close()
-            connection.cancel()
+            fileOpenSemaphore.signal()
+            finishGracefully(connection: connection)
             return
         }
 
         let nextRemaining = remaining - UInt64(chunk.count)
-        connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
-            guard let self, error == nil else {
-                try? handle.close()
-                connection.cancel()
-                return
+        let isLast = (nextRemaining == 0)
+        if isLast {
+            try? handle.close()
+            fileOpenSemaphore.signal()
+            sendFinalAndDrain(connection: connection, data: chunk)
+        } else {
+            connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
+                guard let self, error == nil else {
+                    try? handle.close()
+                    self?.fileOpenSemaphore.signal()
+                    connection.cancel()
+                    return
+                }
+                self.sendNextChunk(handle: handle, remaining: nextRemaining, connection: connection)
+            })
+        }
+    }
+
+    /// Sends the final response bytes with `.finalMessage` (TCP FIN instead of RST) and drains until the client closes.
+    /// Calling `connection.cancel()` immediately in `Network.framework` triggers a TCP RST that causes WKWebView
+    /// to randomly drop in-flight images and render blue `?` icons.
+    private func sendFinalAndDrain(connection: NWConnection, data: Data) {
+        connection.send(
+            content: data,
+            contentContext: .finalMessage,
+            isComplete: true,
+            completion: .contentProcessed { [weak self] error in
+                if error != nil {
+                    connection.cancel()
+                    return
+                }
+                self?.drainAndClose(connection: connection)
             }
-            self.sendNextChunk(handle: handle, remaining: nextRemaining, connection: connection)
-        })
+        )
+    }
+
+    private func finishGracefully(connection: NWConnection) {
+        connection.send(
+            content: nil,
+            contentContext: .finalMessage,
+            isComplete: true,
+            completion: .contentProcessed { [weak self] error in
+                if error != nil {
+                    connection.cancel()
+                    return
+                }
+                self?.drainAndClose(connection: connection)
+            }
+        )
+    }
+
+    private func drainAndClose(connection: NWConnection) {
+        // Wait for peer EOF or clean up after 2 seconds so sockets never leak
+        connectionQueue.asyncAfter(deadline: .now() + 2.0) {
+            connection.cancel()
+        }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { _, _, isComplete, error in
+            if isComplete || error != nil {
+                connection.cancel()
+            }
+        }
     }
 
     private func sendError(connection: NWConnection, status: String, message: String) {
@@ -521,9 +707,7 @@ final class LocalGameServer {
             payload.append(body)
         }
 
-        connection.send(content: payload, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        sendFinalAndDrain(connection: connection, data: payload)
     }
 
     private func mimeType(for ext: String) -> String {

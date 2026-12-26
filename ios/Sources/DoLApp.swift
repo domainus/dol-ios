@@ -4,7 +4,7 @@ import SwiftUI
 struct DoLApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var modStore: ModStore
-    @StateObject private var logStore = ConsoleLogStore()
+    @StateObject private var logStore: ConsoleLogStore
     @StateObject private var catalog = ModCatalogService()
     @StateObject private var cloudSync = CloudSyncManager()
     @StateObject private var displaySettings = DisplaySettings()
@@ -13,7 +13,9 @@ struct DoLApp: App {
 
     init() {
         let store = ModStore()
+        let logs = ConsoleLogStore()
         _modStore = StateObject(wrappedValue: store)
+        _logStore = StateObject(wrappedValue: logs)
         let routeConfig = ServerRouteConfig(
             activeGameRoot: store.activeGameRootURL(),
             modsDirectory: store.modsDirectoryURL,
@@ -21,6 +23,11 @@ struct DoLApp: App {
             enabledMods: store.enabledModFilenames()
         )
         let srv = LocalGameServer(config: routeConfig)
+        srv.onMissingAsset = { [weak logs] relPath in
+            Task { @MainActor in
+                logs?.append("warn", message: "Missing asset (404): \(relPath)")
+            }
+        }
         srv.start()
         self.server = srv
 

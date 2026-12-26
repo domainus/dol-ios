@@ -40,7 +40,13 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL -A "OpenAI File Downloader, XaiImageApiFetch/1.0" -o /tmp/xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip"
+          unzip -qo /tmp/xcodegen.zip -d "$HOME/.xcodegen-dist"
+          chmod +x "$HOME/.xcodegen-dist/xcodegen/bin/xcodegen"
+          echo "$HOME/.xcodegen-dist/xcodegen/bin" >> "$GITHUB_PATH"
+          "$HOME/.xcodegen-dist/xcodegen/bin/xcodegen" --version
 
       - name: Build custom unsigned IPA
         env:
