@@ -102,11 +102,21 @@ final class CloudSyncManager: ObservableObject {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
         do {
-            let bookmark = try url.bookmarkData(
-                options: [],
+            // Try minimalBookmark first (recommended for iOS File Provider / iCloud Drive URLs), fall back to default options.
+            let bookmark: Data
+            if let minimal = try? url.bookmarkData(
+                options: .minimalBookmark,
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
-            )
+            ) {
+                bookmark = minimal
+            } else {
+                bookmark = try url.bookmarkData(
+                    options: [],
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil
+                )
+            }
             UserDefaults.standard.set(bookmark, forKey: Keys.bookmark)
             UserDefaults.standard.set(url.lastPathComponent, forKey: Keys.folderName)
             folderName = url.lastPathComponent

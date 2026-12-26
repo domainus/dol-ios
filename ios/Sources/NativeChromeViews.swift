@@ -310,6 +310,8 @@ struct NativeIPhoneTopBar: View {
                 Text(hud.formattedMoney)
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.green)
+                    .lineLimit(1)
+                    .layoutPriority(1)
 
                 if hud.hasActiveOverlay {
                     Button(action: onCloseOverlay) {
@@ -318,6 +320,7 @@ struct NativeIPhoneTopBar: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.mini)
+                    .layoutPriority(2)
                 } else {
                     Button {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
@@ -451,6 +454,8 @@ struct NativeIPhoneBottomBar: View {
                         }
                         Text("More")
                             .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -472,6 +477,8 @@ struct NativeIPhoneBottomBar: View {
                         }
                         Text("Manager")
                             .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -499,6 +506,8 @@ struct NativeIPhoneBottomBar: View {
                     .font(.system(size: 18))
                 Text(fallbackLabel)
                     .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)

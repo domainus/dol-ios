@@ -80,14 +80,10 @@ struct ControlSheetView: View {
                         )
                     case 2:
                         savesAndCloudTab
-                            .fileImporter(
-                                isPresented: $showingCloudFolderPicker,
-                                allowedContentTypes: [.folder],
-                                allowsMultipleSelection: false
-                            ) { result in
-                                switch result {
-                                case .success(let urls):
-                                    if let folderURL = urls.first {
+                            .sheet(isPresented: $showingCloudFolderPicker) {
+                                FolderPickerView(
+                                    onPicked: { folderURL in
+                                        showingCloudFolderPicker = false
                                         switch cloudSync.setSyncFolder(url: folderURL) {
                                         case .success:
                                             Task {
@@ -99,10 +95,12 @@ struct ControlSheetView: View {
                                         case .failure(let err):
                                             importError = err.localizedDescription
                                         }
+                                    },
+                                    onCancel: {
+                                        showingCloudFolderPicker = false
                                     }
-                                case .failure(let err):
-                                    importError = err.localizedDescription
-                                }
+                                )
+                                .ignoresSafeArea()
                             }
                     default:
                         displayAndLogsTab
@@ -517,7 +515,7 @@ struct ControlSheetView: View {
             } header: {
                 Text("iCloud Drive Sync (Saves + Mods)")
             } footer: {
-                Text("Link the same iCloud Drive folder on iPhone and iPad to sync both save slots and mods without needing paid Apple Developer entitlements.")
+                Text("Tap Link iCloud Drive Folder, navigate into a folder inside iCloud Drive (for example, create “DoL Saves”), and tap Open in the top-right corner. Repeat on iPad/iPhone to sync both saves and mods with zero paid Apple Developer entitlements.")
             }
 
             // Feature #4: In-Game Save Slot Inspector

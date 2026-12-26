@@ -679,24 +679,30 @@ struct WebViewContainer: UIViewRepresentable {
         }
         style.textContent = [
           ':root { -webkit-text-size-adjust: 100%; }',
-          'html { font-size: var(--dol-ios-font-pct, 100%); }',
+          'html { font-size: var(--dol-ios-font-pct, 100%); box-sizing: border-box; }',
+          '*, *::before, *::after { box-sizing: inherit; }',
           'body {',
           '  padding-bottom: env(safe-area-inset-bottom, 0px);',
           '  padding-left: env(safe-area-inset-left, 0px);',
           '  padding-right: env(safe-area-inset-right, 0px);',
-          '  overflow-x: hidden;',
+          '  max-width: 100vw;',
           '}',
           '#ui-bar { padding-bottom: env(safe-area-inset-bottom, 0px); }',
+          '#passages, #customOverlayContent {',
+          '  max-width: 100% !important;',
+          '  overflow-x: auto;',
+          '  -webkit-overflow-scrolling: touch;',
+          '}',
+          '#passages img, #customOverlayContent img {',
+          '  max-width: 100%;',
+          '}',
           '@media (min-width: 740px) {',
           '  html.dol-ios-ipad-reading #passages {',
-          '    max-width: 56rem;',
+          '    max-width: 56rem !important;',
           '    margin-left: auto;',
           '    margin-right: auto;',
           '    padding-left: 1.25rem;',
           '    padding-right: 1.25rem;',
-          '  }',
-          '  html.dol-ios-ipad-reading #story {',
-          '    padding-right: 1.5rem;',
           '  }',
           '}',
           '@media (max-width: 430px) {',
@@ -1150,7 +1156,7 @@ struct WebViewContainer: UIViewRepresentable {
           '  border-radius: 10px !important;',
           '  padding: 6px 10px !important;',
           '}',
-          'html.dol-ios-apple-theme #customOverlay {',
+          'html.dol-ios-apple-theme #customOverlay, html.dol-ios-apple-theme .customOverlay {',
           '  background-color: var(--dol-bg) !important;',
           '  border: 1px solid var(--dol-border) !important;',
           '  border-radius: 16px !important;',
@@ -1177,7 +1183,39 @@ struct WebViewContainer: UIViewRepresentable {
           '  display: none !important;',
           '}',
           'html.dol-ios-native-hud-active #story {',
+          '  margin: 0 !important;',
+          '  padding: 12px 14px 32px 14px !important;',
+          '  width: 100% !important;',
+          '  max-width: 100% !important;',
+          '}',
+          /* Fix DoL .customOverlayContainer hardcoded calc(100% - 17.6em) width that clipped overlays when #ui-bar is hidden */
+          'html.dol-ios-native-hud-active .customOverlayContainer, html.dol-ios-native-hud-active #customOverlayContainer {',
+          '  position: fixed !important;',
+          '  left: 0 !important;',
+          '  right: 0 !important;',
+          '  top: 0 !important;',
+          '  bottom: 0 !important;',
+          '  width: 100% !important;',
+          '  height: 100% !important;',
+          '  max-width: 100% !important;',
+          '}',
+          'html.dol-ios-native-hud-active .customOverlay, html.dol-ios-native-hud-active #customOverlay {',
+          '  position: absolute !important;',
+          '  top: 6px !important;',
+          '  right: 6px !important;',
+          '  bottom: 6px !important;',
+          '  left: 6px !important;',
+          '  width: auto !important;',
+          '  height: auto !important;',
+          '  max-width: calc(100% - 12px) !important;',
+          '  max-height: calc(100% - 12px) !important;',
+          '  overflow-y: auto !important;',
+          '  overflow-x: auto !important;',
+          '  -webkit-overflow-scrolling: touch;',
+          '}',
+          'html.dol-ios-native-hud-active #cbtToggleMenu {',
           '  margin-left: 0 !important;',
+          '  max-width: 100% !important;',
           '}'
         ].join('\\n');
 
@@ -1268,16 +1306,16 @@ struct WebViewContainer: UIViewRepresentable {
       };
 
       window.__dolCloseOverlay = function() {
-        var closeBtn = document.querySelector('#customOverlay .close, #customOverlay button.close, #customOverlayTitle button');
+        var closeBtn = document.querySelector('#customOverlay .close, .customOverlay .close, #customOverlay button.close, .customOverlay button.close, #customOverlayTitle button');
         if (closeBtn) {
           closeBtn.click();
         } else if (typeof window.closeOverlay === 'function') {
           window.closeOverlay();
         } else {
-          var ov = document.getElementById('customOverlay');
+          var ov = document.getElementById('customOverlay') || document.querySelector('.customOverlayContainer');
           if (ov) ov.classList.add('hidden');
         }
-        window.__dolScheduleHUD && window.__dolScheduleHUD(120);
+        window.__dolScheduleHUD && window.__dolScheduleHUD(120, false);
       };
 
       function pad2(n) { return n < 10 ? ('0' + n) : String(n); }
@@ -1348,8 +1386,10 @@ struct WebViewContainer: UIViewRepresentable {
             }
           }
 
-          var ov = document.getElementById('customOverlay');
-          var hasOverlay = !!(ov && !ov.classList.contains('hidden') && ov.style.display !== 'none' && ov.innerHTML.trim().length > 0);
+          var ovContainer = document.querySelector('.customOverlayContainer');
+          var ov = document.getElementById('customOverlay') || document.querySelector('.customOverlay');
+          var containerVisible = !ovContainer || (!ovContainer.classList.contains('hidden') && ovContainer.style.display !== 'none');
+          var hasOverlay = !!(containerVisible && ov && !ov.classList.contains('hidden') && ov.style.display !== 'none' && ov.innerHTML.trim().length > 0);
 
           var payload = {
             isInGame: isInGame,
