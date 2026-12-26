@@ -111,50 +111,71 @@ def build_source(repo: str, branch: str, releases: list[dict]) -> dict:
         elif tag.startswith("modloader-"):
             modloader_versions.append(version_entry)
 
+    def make_app(
+        name: str,
+        bundle_id: str,
+        subtitle: str,
+        description: str,
+        icon_url: str,
+        tint_color: str,
+        versions: list[dict],
+    ) -> dict:
+        app: dict = {
+            "name": name,
+            "bundleIdentifier": bundle_id,
+            "developerName": "DoL iOS Builder",
+            "subtitle": subtitle,
+            "localizedDescription": description,
+            "iconURL": icon_url,
+            "tintColor": tint_color,
+            "category": "games",
+            "versions": versions[:15],
+            "appPermissions": {
+                "entitlements": [],
+                "privacy": {},
+            },
+        }
+        if versions:
+            latest = versions[0]
+            app["version"] = latest["version"]
+            app["versionDate"] = latest["date"]
+            app["versionDescription"] = latest["localizedDescription"]
+            app["downloadURL"] = latest["downloadURL"]
+            app["size"] = latest["size"]
+        return app
+
     apps: list[dict] = []
 
     if modloader_versions or not lyra_versions:
         apps.append(
-            {
-                "name": "Degrees of Lewdity",
-                "bundleIdentifier": "com.domainus.dol",
-                "developerName": "DoL iOS Builder",
-                "subtitle": "SugarCube 2 ModLoader edition with Files.app mod support",
-                "localizedDescription": (
+            make_app(
+                name="Degrees of Lewdity",
+                bundle_id="com.domainus.dol",
+                subtitle="SugarCube 2 ModLoader edition with Files.app mod support",
+                description=(
                     "Degrees of Lewdity packaged with sugarcube-2-ModLoader inside a native iOS WKWebView shell. "
                     "Drop .mod.zip files in Files -> On My iPhone -> Degrees of Lewdity -> mods/ or import them in-app."
                 ),
-                "iconURL": f"{raw_base}/altstore/icon.png",
-                "tintColor": "#8D7DF1",
-                "category": "games",
-                "versions": modloader_versions[:15],
-                "appPermissions": {
-                    "entitlements": [],
-                    "privacy": {},
-                },
-            }
+                icon_url=f"{raw_base}/altstore/icon.png",
+                tint_color="#8D7DF1",
+                versions=modloader_versions,
+            )
         )
 
     if lyra_versions:
         apps.append(
-            {
-                "name": "DoL Lyra",
-                "bundleIdentifier": "com.domainus.dol.lyra",
-                "developerName": "DoL iOS Builder",
-                "subtitle": "DoL-Lyra integrated edition with Files.app mod support",
-                "localizedDescription": (
+            make_app(
+                name="DoL Lyra",
+                bundle_id="com.domainus.dol.lyra",
+                subtitle="DoL-Lyra integrated edition with Files.app mod support",
+                description=(
                     "Degrees of Lewdity (DoL-Lyra build) packaged inside a native iOS WKWebView shell with full "
                     "ModLoader and Files.app mod & save support."
                 ),
-                "iconURL": f"{raw_base}/altstore/icon-lyra.png",
-                "tintColor": "#4AA8F0",
-                "category": "games",
-                "versions": lyra_versions[:15],
-                "appPermissions": {
-                    "entitlements": [],
-                    "privacy": {},
-                },
-            }
+                icon_url=f"{raw_base}/altstore/icon-lyra.png",
+                tint_color="#4AA8F0",
+                versions=lyra_versions,
+            )
         )
 
     return {

@@ -49,73 +49,94 @@ jobs:
     needs: check-upstream
     if: needs.check-upstream.outputs.has_updates == 'true'
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJson(needs.check-upstream.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Build unsigned IPA (${{ matrix.track }})
+      - name: Build and publish all updated tracks
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          chmod +x scripts/build_ipa.sh
-          EXTRA_ARGS=()
-          if [[ -n "${{ matrix.asset_pattern }}" ]]; then
-            EXTRA_ARGS+=(--asset-pattern "${{ matrix.asset_pattern }}")
-          fi
-          ./scripts/build_ipa.sh \
-            --upstream "${{ matrix.track }}" \
-            --tag "${{ matrix.upstream_tag }}" \
-            --variant "${{ matrix.track }}" \
-            --bundle-id "${{ matrix.bundle_id }}" \
-            --display-name "${{ matrix.display_name }}" \
-            --icon "${{ matrix.icon }}" \
-            --version "${{ matrix.game_version }}" \
-            --build-number "${{ matrix.build_number }}" \
-            --output "dist/DoL-${{ matrix.track }}-${{ matrix.game_version }}.ipa" \
-            "${EXTRA_ARGS[@]}"
-
-      - name: Verify IPA structure for AltStore / SideStore
-        run: |
-          IPA="dist/DoL-${{ matrix.track }}-${{ matrix.game_version }}.ipa"
-          test -f "$IPA"
-          unzip -l "$IPA" | grep -q "Payload/DoLiOS.app/Info.plist"
-          unzip -l "$IPA" | grep -q "Payload/DoLiOS.app/GameBundle/index.html"
-          if unzip -l "$IPA" | grep -q "Payload/DoLiOS.app/PlugIns/"; then
-            echo "Unexpected PlugIns directory in IPA" >&2
-            exit 1
-          fi
-
-      - name: Publish GitHub Release
-        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MATRIX_JSON: ${{ needs.check-upstream.outputs.matrix }}
         run: |
-          IPA="dist/DoL-${{ matrix.track }}-${{ matrix.game_version }}.ipa"
-          TAG="${{ matrix.release_tag }}"
-          TITLE="${{ matrix.display_name }} v${{ matrix.game_version }} (${{ matrix.track }})"
-          NOTES=$(cat <<EOF
-          Automated iOS IPA build synced from [${{ matrix.upstream_repo }}@${{ matrix.upstream_tag }}](${{ matrix.upstream_url }}).
+          set -euo pipefail
+          chmod +x scripts/build_ipa.sh
 
-          - **Track:** \`${{ matrix.track }}\`
-          - **Bundle ID:** \`${{ matrix.bundle_id }}\`
-          - **Version:** \`${{ matrix.game_version }}\` (build \`${{ matrix.build_number }}\`)
-          - **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached \`.ipa\` directly.
-          - **Mods:** Drop \`.mod.zip\` files into \`Files -> On My iPhone -> ${{ matrix.display_name }} -> mods/\` or import from the in-app manager button.
+          python3 - <<'PY'
+          import json, os, subprocess, sys
 
-          <!-- dol-ios-meta: {"version":"${{ matrix.game_version }}","buildVersion":"${{ matrix.build_number }}","track":"${{ matrix.track }}","upstreamTag":"${{ matrix.upstream_tag }}"} -->
-          EOF
-          )
+          items = json.loads(os.environ["MATRIX_JSON"])["include"]
+          if not items:
+              sys.exit(0)
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$IPA" --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
-          else
-            gh release create "$TAG" "$IPA" --title "$TITLE" --notes "$NOTES"
-          fi
+          for item in items:
+              track = item["track"]
+              upstream_repo = item["upstream_repo"]
+              upstream_tag = item["upstream_tag"]
+              upstream_url = item["upstream_url"]
+              release_tag = item["release_tag"]
+              game_version = item["game_version"]
+              build_number = item["build_number"]
+              bundle_id = item["bundle_id"]
+              display_name = item["display_name"]
+              icon = item["icon"]
+              asset_pattern = item.get("asset_pattern", "")
+              ipa_path = f"dist/DoL-{track}-{game_version}.ipa"
+
+              print(f"\n=== Building track: {track} ({release_tag}) ===", flush=True)
+              cmd = [
+                  "./scripts/build_ipa.sh",
+                  "--upstream", track,
+                  "--tag", upstream_tag,
+                  "--variant", track,
+                  "--bundle-id", bundle_id,
+                  "--display-name", display_name,
+                  "--icon", icon,
+                  "--version", game_version,
+                  "--build-number", build_number,
+                  "--output", ipa_path,
+              ]
+              if asset_pattern:
+                  cmd.extend(["--asset-pattern", asset_pattern])
+              subprocess.run(cmd, check=True)
+
+              # Verify AltStore / SideStore structure
+              listing = subprocess.check_output(["unzip", "-l", ipa_path], text=True)
+              assert "Payload/DoLiOS.app/Info.plist" in listing, "Missing Info.plist in IPA"
+              assert "Payload/DoLiOS.app/GameBundle/index.html" in listing, "Missing GameBundle/index.html in IPA"
+              assert "Payload/DoLiOS.app/PlugIns/" not in listing, "Unexpected PlugIns directory in IPA"
+
+              title = f"{display_name} v{game_version} ({track})"
+              meta = json.dumps({
+                  "version": game_version,
+                  "buildVersion": build_number,
+                  "track": track,
+                  "upstreamTag": upstream_tag,
+              }, separators=(",", ":"))
+              notes = (
+                  f"Automated iOS IPA build synced from [{upstream_repo}@{upstream_tag}]({upstream_url}).\n\n"
+                  f"- **Track:** `{track}`\n"
+                  f"- **Bundle ID:** `{bundle_id}`\n"
+                  f"- **Version:** `{game_version}` (build `{build_number}`)\n"
+                  f"- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n"
+                  f"- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> {display_name} -> mods/` or import from the in-app manager button.\n\n"
+                  f"<!-- dol-ios-meta: {meta} -->\n"
+              )
+
+              exists = subprocess.run(
+                  ["gh", "release", "view", release_tag],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+
+              if exists:
+                  subprocess.run(["gh", "release", "upload", release_tag, ipa_path, "--clobber"], check=True)
+                  subprocess.run(["gh", "release", "edit", release_tag, "--title", title, "--notes", notes], check=True)
+              else:
+                  subprocess.run(["gh", "release", "create", release_tag, ipa_path, "--title", title, "--notes", notes], check=True)
+          PY
 
   update-altstore-source:
     needs: [check-upstream, build-and-release]

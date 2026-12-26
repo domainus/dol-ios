@@ -159,6 +159,8 @@ cp -R "$APP_PATH" "$STAGE_DIR/Payload/DoLiOS.app"
 
 if [[ -z "$OUTPUT_IPA" ]]; then
   OUTPUT_IPA="$ROOT_DIR/dist/DoL-${VARIANT}-${MARKETING_VERSION}.ipa"
+elif [[ "$OUTPUT_IPA" != /* ]]; then
+  OUTPUT_IPA="$ROOT_DIR/$OUTPUT_IPA"
 fi
 mkdir -p "$(dirname "$OUTPUT_IPA")"
 if [[ -f "$OUTPUT_IPA" ]]; then
