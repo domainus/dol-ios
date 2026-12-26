@@ -1,0 +1,52 @@
+name: Check Mod Catalog Health
+
+on:
+  schedule:
+    # Weekly Monday 09:00 UTC
+    - cron: "0 9 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - "catalog/mods.json"
+      - "scripts/validate_catalog.py"
+  pull_request:
+    paths:
+      - "catalog/mods.json"
+      - "scripts/validate_catalog.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  validate-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate catalog/mods.json against upstream releases and boot.json
+        id: check
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/validate_catalog.py --catalog catalog/mods.json --markdown-out /tmp/catalog-report.md
+
+      - name: Open or update issue on scheduled failure
+        if: steps.check.outcome == 'failure' && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TITLE="Mod Catalog Health Check Failed"
+          BODY="$(cat /tmp/catalog-report.md)"
+          EXISTING="$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')"
+          if [[ -n "$EXISTING" ]]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+
+      - name: Fail job if validation failed
+        if: steps.check.outcome == 'failure'
+        run: exit 1

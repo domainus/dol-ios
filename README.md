@@ -7,17 +7,19 @@ Self-contained unsigned iOS `.ipa` builder and auto-synced AltStore / SideStore 
 ## Features
 
 - **AltStore & SideStore ready:** Zero app extensions and zero paid Apple Developer entitlements (uses only 1 App ID and 1 app slot on free Apple IDs), with an auto-updated AltStore/SideStore source JSON for one-tap updates.
-- **Built-in 1-Tap Mod Browser:**
-  - Browse a curated, live-updated catalog ([catalog/mods.json](catalog/mods.json)) with search, category chips, and an English-only filter.
-  - Install or update any `.mod.zip` directly from GitHub Releases, or paste any `owner/repo` / direct `.mod.zip` URL for one-tap download.
-  - Automatic ZIP `boot.json` validation, mod name/version inspection, and dependency / load-order warnings.
+- **Built-in 1-Tap Mod Browser & Profiles:**
+  - Browse a curated, weekly health-checked catalog ([catalog/mods.json](catalog/mods.json)) with search, category chips, and an English-only filter.
+  - Install or update any `.mod.zip` directly from GitHub Releases, check all installed mods for updates in one tap (with changelog previews + **Update All**), or paste any `owner/repo` / direct `.mod.zip` URL.
+  - Save, switch, export, and import named **Mod Profiles** (load-order presets).
+  - Automatic ZIP `boot.json` validation, dependency / load-order warnings, and 1-tap **Extract to Disk Overlay (Low RAM)** for large image packs.
   - Still supports manual `.mod.zip` import via Files.app, Share Sheet, or in-game `ModLoaderGui`.
-- **iCloud Drive Save Sync (iPhone ↔ iPad, zero paid entitlements):**
+- **iCloud Drive Save & Mod Sync (iPhone ↔ iPad, zero paid entitlements):**
   - Link any folder in **iCloud Drive** (e.g., `iCloud Drive → DoL Saves`) from the **Saves** tab.
-  - Automatically syncs SugarCube `localStorage` and `IndexedDB` save slots on background/launch, mirrors manual Save-to-Disk exports to `<iCloudFolder>/exports/`, and writes a local safety backup (`saves/backups/`) before every restore.
-- **Responsive iPhone & iPad Scaling:**
+  - Automatically syncs SugarCube `localStorage` + `IndexedDB` save slots, `.mod.zip` files, and mod profiles on background/launch, mirrors Save-to-Disk exports to `<iCloudFolder>/exports/`, and writes a local safety backup (`saves/backups/`) before every restore.
+  - Built-in **In-Game Save Slot Inspector** to back up, delete, or restore individual save slots without overwriting other slots.
+- **Responsive iPhone & iPad Scaling + Controls:**
   - Auto-scales typography and layout across iPhone SE, standard/Pro Max iPhones, iPad portrait/landscape, Split View, and Stage Manager.
-  - Comfortable reading measure on iPad (`iPad Comfortable Reading Width`), manual 85%–140% scale override, safe-area inset handling, and Keep Screen Awake toggle.
+  - Comfortable reading measure on iPad (`iPad Comfortable Reading Width`), manual 85%–140% scale override, safe-area inset handling, Keep Screen Awake toggle, **two-finger swipe** to toggle the sidebar, and **iPad hardware keyboard shortcuts** (`⌘R` Reload, `⌘M` Manager, `⌘B` Sidebar, `⌘S` iCloud Sync, `1–9` pick choices).
 - **Streaming Local Server:**
   - Loopback-only (`127.0.0.1`) HTTP server (`Network.framework`) with 256 KB chunked file streaming (avoids iOS RAM spikes on large `.mod.zip` archives), HTTP `Range` support, dynamic `/modList.json`, and optional disk-backed `/img/` overrides (`img-overrides/`).
 - **Auto-sync with upstream:** Checks [Lyoko-Jeremie/DoLModLoaderBuild](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild) and [DoL-Lyra/Lyra](https://github.com/DoL-Lyra/Lyra) every 6 hours, builds fresh `.ipa` packages, publishes GitHub Releases, and updates `altstore/source.json`.

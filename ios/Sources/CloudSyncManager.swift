@@ -38,6 +38,12 @@ final class CloudSyncManager: ObservableObject {
             UserDefaults.standard.set(autoSyncEnabled, forKey: Keys.autoSync)
         }
     }
+    @Published var syncModsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(syncModsEnabled, forKey: Keys.syncMods)
+        }
+    }
+    @Published private(set) var lastModSyncSummary: String?
 
     private enum Keys {
         static let bookmark = "dol.cloudSync.folderBookmark"
@@ -45,6 +51,7 @@ final class CloudSyncManager: ObservableObject {
         static let deviceId = "dol.cloudSync.deviceId"
         static let lastLocalPush = "dol.cloudSync.lastLocalPush"
         static let autoSync = "dol.cloudSync.autoSync"
+        static let syncMods = "dol.cloudSync.syncMods"
     }
 
     let deviceId: String
@@ -68,6 +75,7 @@ final class CloudSyncManager: ObservableObject {
         self.deviceName = UIDevice.current.name
         self.bundleId = Bundle.main.bundleIdentifier ?? "com.domainus.dol"
         self.autoSyncEnabled = defaults.object(forKey: Keys.autoSync) as? Bool ?? true
+        self.syncModsEnabled = defaults.object(forKey: Keys.syncMods) as? Bool ?? true
 
         if let savedName = defaults.string(forKey: Keys.folderName),
            defaults.data(forKey: Keys.bookmark) != nil {
@@ -370,6 +378,112 @@ final class CloudSyncManager: ObservableObject {
         }
 
         return readResult
+    }
+
+    /// Mirrors local mods, `mod-config.json`, and `mod-profiles.json` bidirectionally with `<SyncFolder>/mods/`.
+    /// Uploads missing/changed local `.mod.zip` files and downloads any `.mod.zip` files added on another device.
+    func syncMods(with modStore: ModStore) async {
+        guard isConfigured, let resolved = resolveSyncFolder() else {
+            lastModSyncSummary = "Link an iCloud Drive folder first"
+            return
+        }
+
+        isSyncing = true
+        defer { isSyncing = false }
+
+        let localModsDir = modStore.modsDirectoryURL
+        let localConfigURL = modStore.configURL
+        let localProfilesURL = modStore.profilesURL
+
+        let result: Result<(uploaded: Int, downloaded: Int), Error> = await Task.detached(priority: .utility) {
+            defer {
+                if resolved.needsStopAccess {
+                    resolved.url.stopAccessingSecurityScopedResource()
+                }
+            }
+            let fm = FileManager.default
+            let remoteModsDir = resolved.url.appendingPathComponent("mods", isDirectory: true)
+            let remoteConfigURL = resolved.url.appendingPathComponent("mod-config.json")
+            let remoteProfilesURL = resolved.url.appendingPathComponent("mod-profiles.json")
+
+            var uploaded = 0
+            var downloaded = 0
+            let coordinator = NSFileCoordinator()
+            var coordError: NSError?
+            var opError: Error?
+
+            coordinator.coordinate(writingItemAt: remoteModsDir, options: .forMerging, error: &coordError) { dir in
+                do {
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+                    let localZips = ((try? fm.contentsOfDirectory(at: localModsDir, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
+                        .filter { $0.pathExtension.lowercased() == "zip" && !$0.lastPathComponent.hasPrefix(".") }
+                    let remoteZips = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
+                        .filter { $0.pathExtension.lowercased() == "zip" && !$0.lastPathComponent.hasPrefix(".") }
+
+                    let localMap = Dictionary(uniqueKeysWithValues: localZips.map { ($0.lastPathComponent, $0) })
+                    let remoteMap = Dictionary(uniqueKeysWithValues: remoteZips.map { ($0.lastPathComponent, $0) })
+
+                    // 1. Upload local mods not yet in iCloud (or differing in size)
+                    for (name, localURL) in localMap {
+                        let remoteTarget = dir.appendingPathComponent(name)
+                        let localSize = (try? localURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
+                        let remoteSize = (try? remoteTarget.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -2
+                        if remoteMap[name] == nil || localSize != remoteSize {
+                            let data = try Data(contentsOf: localURL)
+                            try data.write(to: remoteTarget, options: .atomic)
+                            uploaded += 1
+                        }
+                    }
+
+                    // 2. Download remote mods added on another device
+                    for (name, remoteURL) in remoteMap where localMap[name] == nil {
+                        try? fm.startDownloadingUbiquitousItem(at: remoteURL)
+                        if let data = try? Data(contentsOf: remoteURL), !data.isEmpty {
+                            let localTarget = localModsDir.appendingPathComponent(name)
+                            try data.write(to: localTarget, options: .atomic)
+                            downloaded += 1
+                        }
+                    }
+
+                    // 3. Sync mod-config.json & mod-profiles.json (prefer newer modification date)
+                    for (localMeta, remoteMeta) in [(localConfigURL, remoteConfigURL), (localProfilesURL, remoteProfilesURL)] {
+                        try? fm.startDownloadingUbiquitousItem(at: remoteMeta)
+                        let localDate = (try? localMeta.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                        let remoteDate = (try? remoteMeta.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                        if let rDate = remoteDate, (localDate == nil || rDate > localDate!) {
+                            if let data = try? Data(contentsOf: remoteMeta), !data.isEmpty {
+                                try? data.write(to: localMeta, options: .atomic)
+                            }
+                        } else if localDate != nil, let data = try? Data(contentsOf: localMeta), !data.isEmpty {
+                            try? data.write(to: remoteMeta, options: .atomic)
+                        }
+                    }
+                } catch {
+                    opError = error
+                }
+            }
+
+            if let coordError { return .failure(coordError) }
+            if let opError { return .failure(opError) }
+            return .success((uploaded, downloaded))
+        }.value
+
+        switch result {
+        case .success(let counts):
+            modStore.refresh()
+            if counts.downloaded > 0 {
+                modStore.pendingReload = true
+            }
+            if counts.uploaded == 0 && counts.downloaded == 0 {
+                lastModSyncSummary = "Mods & profiles are up to date"
+            } else {
+                lastModSyncSummary = "Mods synced: ↑\(counts.uploaded) uploaded, ↓\(counts.downloaded) downloaded"
+                modStore.statusBanner = lastModSyncSummary
+            }
+        case .failure(let err):
+            lastModSyncSummary = "Mod sync failed: \(err.localizedDescription)"
+        }
     }
 
     private static func payloadContainsSaveData(_ payloadJSON: String) -> Bool {

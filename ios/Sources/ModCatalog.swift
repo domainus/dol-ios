@@ -36,7 +36,22 @@ struct GitHubReleaseAsset: Identifiable, Codable, Equatable {
 struct GitHubReleaseInfo: Codable {
     let tag_name: String
     let html_url: String?
+    let body: String?
     let assets: [GitHubReleaseAsset]
+}
+
+struct ModUpdateCandidate: Identifiable, Equatable {
+    let filename: String
+    let modName: String
+    let githubRepo: String
+    let catalogId: String?
+    let currentTag: String
+    let latestTag: String
+    let releaseNotes: String
+    let assetName: String
+    let downloadURL: String
+
+    var id: String { filename }
 }
 
 @MainActor
@@ -47,6 +62,8 @@ final class ModCatalogService: ObservableObject {
 
     @Published private(set) var items: [CatalogModItem] = ModCatalogService.fallbackItems
     @Published private(set) var isLoadingCatalog: Bool = false
+    @Published private(set) var isCheckingUpdates: Bool = false
+    @Published private(set) var availableUpdates: [ModUpdateCandidate] = []
     @Published private(set) var installingIds: Set<String> = []
     @Published private(set) var latestTagsByRepo: [String: String] = [:]
     @Published var catalogError: String?
@@ -112,6 +129,134 @@ final class ModCatalogService: ObservableObject {
         let info = try JSONDecoder().decode(GitHubReleaseInfo.self, from: data)
         latestTagsByRepo[cleaned.lowercased()] = info.tag_name
         return info
+    }
+
+    /// Queries GitHub Releases in parallel for every installed mod with a known GitHub source.
+    func checkAllModUpdates(for mods: [ModEntry]) async {
+        let trackable = mods.filter { ($0.sourceGitHubRepo?.isEmpty == false) }
+        guard !trackable.isEmpty else {
+            availableUpdates = []
+            return
+        }
+
+        isCheckingUpdates = true
+        defer { isCheckingUpdates = false }
+
+        let catalogSnapshot = items
+        var found: [ModUpdateCandidate] = []
+
+        await withTaskGroup(of: ModUpdateCandidate?.self) { group in
+            for mod in trackable {
+                guard let repo = mod.sourceGitHubRepo else { continue }
+                let catalogItem = catalogSnapshot.first(where: {
+                    $0.id == mod.sourceCatalogId || $0.githubRepo?.lowercased() == repo.lowercased()
+                })
+                let assetRegex = catalogItem?.assetRegex
+                let currentTag = mod.installedTag ?? ""
+                let modName = mod.displayName
+                let filename = mod.filename
+                let catalogId = mod.sourceCatalogId
+
+                group.addTask {
+                    do {
+                        let release = try await Self.fetchLatestReleaseStatic(repo: repo)
+                        guard !release.tag_name.isEmpty, release.tag_name != currentTag else {
+                            return nil
+                        }
+                        let zips = release.assets.filter { $0.name.lowercased().hasSuffix(".zip") }
+                        guard !zips.isEmpty else { return nil }
+
+                        let chosen: GitHubReleaseAsset
+                        if let pattern = assetRegex, !pattern.isEmpty,
+                           let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+                           let matched = zips.first(where: { asset in
+                               let range = NSRange(asset.name.startIndex..., in: asset.name)
+                               return regex.firstMatch(in: asset.name, range: range) != nil
+                           }) {
+                            chosen = matched
+                        } else if let sameName = zips.first(where: { $0.name.caseInsensitiveCompare(filename) == .orderedSame }) {
+                            chosen = sameName
+                        } else {
+                            chosen = zips.first(where: { $0.name.lowercased().hasSuffix(".mod.zip") }) ?? zips[0]
+                        }
+
+                        let notes = (release.body ?? "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                            .prefix(400)
+
+                        return ModUpdateCandidate(
+                            filename: filename,
+                            modName: modName,
+                            githubRepo: repo,
+                            catalogId: catalogId,
+                            currentTag: currentTag.isEmpty ? "unknown" : currentTag,
+                            latestTag: release.tag_name,
+                            releaseNotes: String(notes),
+                            assetName: chosen.name,
+                            downloadURL: chosen.browser_download_url
+                        )
+                    } catch {
+                        return nil
+                    }
+                }
+            }
+
+            for await candidate in group {
+                if let candidate {
+                    found.append(candidate)
+                }
+            }
+        }
+
+        availableUpdates = found.sorted { $0.modName.localizedCaseInsensitiveCompare($1.modName) == .orderedAscending }
+    }
+
+    func applyUpdate(_ candidate: ModUpdateCandidate, into modStore: ModStore) async -> Result<ModEntry, Error> {
+        installingIds.insert(candidate.id)
+        defer { installingIds.remove(candidate.id) }
+
+        do {
+            let data = try await downloadBytes(from: candidate.downloadURL)
+            let res = modStore.installDownloadedMod(
+                data: data,
+                filename: candidate.assetName,
+                catalogId: candidate.catalogId,
+                githubRepo: candidate.githubRepo,
+                releaseTag: candidate.latestTag
+            )
+            if case .success = res {
+                availableUpdates.removeAll { $0.id == candidate.id }
+            }
+            return res
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func applyAllUpdates(into modStore: ModStore) async {
+        let targets = availableUpdates
+        for item in targets {
+            _ = await applyUpdate(item, into: modStore)
+        }
+    }
+
+    private nonisolated static func fetchLatestReleaseStatic(repo: String) async throws -> GitHubReleaseInfo {
+        let cleaned = normalizeGitHubRepo(repo)
+        guard let url = URL(string: "https://api.github.com/repos/\(cleaned)/releases/latest") else {
+            throw NSError(domain: "DoLCatalog", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid GitHub repository: \(repo)"
+            ])
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(domain: "DoLCatalog", code: http.statusCode, userInfo: [
+                NSLocalizedDescriptionKey: "GitHub API returned HTTP \(http.statusCode)"
+            ])
+        }
+        return try JSONDecoder().decode(GitHubReleaseInfo.self, from: data)
     }
 
     func installCatalogMod(_ item: CatalogModItem, into modStore: ModStore) async -> Result<ModEntry, Error> {
@@ -214,7 +359,7 @@ final class ModCatalogService: ObservableObject {
         return data
     }
 
-    static func normalizeGitHubRepo(_ input: String) -> String {
+    nonisolated static func normalizeGitHubRepo(_ input: String) -> String {
         var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if let range = s.range(of: "github.com/", options: .caseInsensitive) {
             s = String(s[range.upperBound...])

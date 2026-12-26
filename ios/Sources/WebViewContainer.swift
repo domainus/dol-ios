@@ -27,16 +27,118 @@ final class ConsoleLogStore: ObservableObject {
     }
 }
 
+struct InGameSaveSlot: Identifiable, Codable, Equatable {
+    let kind: String // "autosave" or "slot"
+    let index: Int
+    let title: String
+    let dateMs: Double
+    let occupied: Bool
+
+    var id: String { "\(kind)-\(index)" }
+
+    var label: String {
+        kind == "autosave" ? "Autosave" : "Slot \(index + 1)"
+    }
+
+    var date: Date? {
+        dateMs > 0 ? Date(timeIntervalSince1970: dateMs / 1000.0) : nil
+    }
+}
+
 @MainActor
 final class WebViewBridge: ObservableObject {
     weak var webView: WKWebView?
 
-    func applyResponsiveLayout(scale: Double, iPadReadingLayout: Bool) {
+    func applyResponsiveLayout(
+        scale: Double,
+        iPadReadingLayout: Bool,
+        twoFingerSidebarGesture: Bool = true,
+        numberKeyChoices: Bool = true
+    ) {
         guard let webView else { return }
         let clampedScale = min(max(scale, 0.8), 1.5)
         let readingFlag = iPadReadingLayout ? "true" : "false"
-        let js = "window.__dolApplyResponsiveLayout && window.__dolApplyResponsiveLayout(\(clampedScale), \(readingFlag));"
+        let swipeFlag = twoFingerSidebarGesture ? "true" : "false"
+        let numKeyFlag = numberKeyChoices ? "true" : "false"
+        let js = """
+        window.__dolApplyResponsiveLayout && window.__dolApplyResponsiveLayout(\(clampedScale), \(readingFlag));
+        window.__dolConfigureInput && window.__dolConfigureInput(\(swipeFlag), \(numKeyFlag));
+        """
         webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func toggleSidebar() {
+        guard let webView else { return }
+        webView.evaluateJavaScript("window.__dolToggleSidebar && window.__dolToggleSidebar();", completionHandler: nil)
+    }
+
+    func inspectSaveSlots() async -> [InGameSaveSlot] {
+        guard let webView else { return [] }
+        do {
+            let result = try await webView.callAsyncJavaScript(
+                "return await window.__dolInspectSaveSlots();",
+                arguments: [:],
+                in: nil,
+                contentWorld: .page
+            )
+            guard let jsonStr = result as? String,
+                  let data = jsonStr.data(using: .utf8) else {
+                return []
+            }
+            return (try? JSONDecoder().decode([InGameSaveSlot].self, from: data)) ?? []
+        } catch {
+            return []
+        }
+    }
+
+    func exportSingleSlot(kind: String, index: Int) async throws -> String {
+        guard let webView else {
+            throw NSError(domain: "DoLWebBridge", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Game view is not loaded yet."
+            ])
+        }
+        let result = try await webView.callAsyncJavaScript(
+            "return await window.__dolExportSingleSlot(kind, idx);",
+            arguments: ["kind": kind, "idx": index],
+            in: nil,
+            contentWorld: .page
+        )
+        guard let jsonStr = result as? String, !jsonStr.isEmpty else {
+            throw NSError(domain: "DoLWebBridge", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "Slot is empty or SugarCube Save API is not ready."
+            ])
+        }
+        return jsonStr
+    }
+
+    func importSingleSlot(kind: String, index: Int, slotJSON: String) async throws {
+        guard let webView else {
+            throw NSError(domain: "DoLWebBridge", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Game view is not loaded yet."
+            ])
+        }
+        let result = try await webView.callAsyncJavaScript(
+            "return await window.__dolImportSingleSlot(kind, idx, slotJSON);",
+            arguments: ["kind": kind, "idx": index, "slotJSON": slotJSON],
+            in: nil,
+            contentWorld: .page
+        )
+        if let ok = result as? Bool, !ok {
+            throw NSError(domain: "DoLWebBridge", code: 4, userInfo: [
+                NSLocalizedDescriptionKey: "Could not restore save into that slot."
+            ])
+        }
+    }
+
+    func deleteSingleSlot(kind: String, index: Int) async -> Bool {
+        guard let webView else { return false }
+        let res = try? await webView.callAsyncJavaScript(
+            "return await window.__dolDeleteSingleSlot(kind, idx);",
+            arguments: ["kind": kind, "idx": index],
+            in: nil,
+            contentWorld: .page
+        )
+        return (res as? Bool) ?? false
     }
 
     func exportCloudState() async throws -> String {
@@ -91,6 +193,8 @@ struct WebViewContainer: UIViewRepresentable {
     let reloadToken: UUID
     let effectiveScale: Double
     let iPadReadingLayout: Bool
+    let twoFingerSidebarGesture: Bool
+    let numberKeyChoices: Bool
     @ObservedObject var modStore: ModStore
     @ObservedObject var logStore: ConsoleLogStore
     @ObservedObject var bridge: WebViewBridge
@@ -103,6 +207,8 @@ struct WebViewContainer: UIViewRepresentable {
             bridge: bridge,
             effectiveScale: effectiveScale,
             iPadReadingLayout: iPadReadingLayout,
+            twoFingerSidebarGesture: twoFingerSidebarGesture,
+            numberKeyChoices: numberKeyChoices,
             onSavedFile: onSavedFile
         )
     }
@@ -153,12 +259,19 @@ struct WebViewContainer: UIViewRepresentable {
         bridge.webView = webView
         context.coordinator.effectiveScale = effectiveScale
         context.coordinator.iPadReadingLayout = iPadReadingLayout
+        context.coordinator.twoFingerSidebarGesture = twoFingerSidebarGesture
+        context.coordinator.numberKeyChoices = numberKeyChoices
 
         if context.coordinator.lastReloadToken != reloadToken {
             context.coordinator.lastReloadToken = reloadToken
             webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
         } else {
-            bridge.applyResponsiveLayout(scale: effectiveScale, iPadReadingLayout: iPadReadingLayout)
+            bridge.applyResponsiveLayout(
+                scale: effectiveScale,
+                iPadReadingLayout: iPadReadingLayout,
+                twoFingerSidebarGesture: twoFingerSidebarGesture,
+                numberKeyChoices: numberKeyChoices
+            )
         }
     }
 
@@ -168,6 +281,8 @@ struct WebViewContainer: UIViewRepresentable {
         let bridge: WebViewBridge
         var effectiveScale: Double
         var iPadReadingLayout: Bool
+        var twoFingerSidebarGesture: Bool
+        var numberKeyChoices: Bool
         let onSavedFile: (URL) -> Void
         var lastReloadToken: UUID = UUID()
         private var pendingDownloadDestination: URL?
@@ -179,6 +294,8 @@ struct WebViewContainer: UIViewRepresentable {
             bridge: WebViewBridge,
             effectiveScale: Double,
             iPadReadingLayout: Bool,
+            twoFingerSidebarGesture: Bool,
+            numberKeyChoices: Bool,
             onSavedFile: @escaping (URL) -> Void
         ) {
             self.modStore = modStore
@@ -186,6 +303,8 @@ struct WebViewContainer: UIViewRepresentable {
             self.bridge = bridge
             self.effectiveScale = effectiveScale
             self.iPadReadingLayout = iPadReadingLayout
+            self.twoFingerSidebarGesture = twoFingerSidebarGesture
+            self.numberKeyChoices = numberKeyChoices
             self.onSavedFile = onSavedFile
         }
 
@@ -261,8 +380,15 @@ struct WebViewContainer: UIViewRepresentable {
             provisionalRetryCount = 0
             let scale = effectiveScale
             let reading = iPadReadingLayout
+            let swipe = twoFingerSidebarGesture
+            let numKeys = numberKeyChoices
             Task { @MainActor in
-                self.bridge.applyResponsiveLayout(scale: scale, iPadReadingLayout: reading)
+                self.bridge.applyResponsiveLayout(
+                    scale: scale,
+                    iPadReadingLayout: reading,
+                    twoFingerSidebarGesture: swipe,
+                    numberKeyChoices: numKeys
+                )
             }
         }
 
@@ -717,6 +843,172 @@ struct WebViewContainer: UIViewRepresentable {
         }
         return true;
       };
+
+      // --- Feature #4: Per-Slot Save Inspector & Backup/Restore ---
+      window.__dolInspectSaveSlots = async function() {
+        var out = [];
+        try {
+          var SC = window.SugarCube;
+          if (SC && SC.Save && typeof SC.Save.get === 'function') {
+            var all = SC.Save.get();
+            if (all) {
+              var auto = all.autosave;
+              out.push({
+                kind: 'autosave',
+                index: 0,
+                title: (auto && auto.title) ? String(auto.title) : 'Empty',
+                dateMs: (auto && auto.date) ? Number(auto.date) : 0,
+                occupied: !!auto
+              });
+              var slots = Array.isArray(all.slots) ? all.slots : [];
+              var count = Math.max(slots.length, 8);
+              for (var i = 0; i < count; i++) {
+                var s = slots[i];
+                out.push({
+                  kind: 'slot',
+                  index: i,
+                  title: (s && s.title) ? String(s.title) : 'Empty',
+                  dateMs: (s && s.date) ? Number(s.date) : 0,
+                  occupied: !!s
+                });
+              }
+            }
+          }
+        } catch (err) {
+          postLog('warn', ['Save slot inspection warning:', err]);
+        }
+        return JSON.stringify(out);
+      };
+
+      window.__dolExportSingleSlot = async function(kind, idx) {
+        var SC = window.SugarCube;
+        if (!SC || !SC.Save || typeof SC.Save.get !== 'function') return '';
+        var all = SC.Save.get();
+        if (!all) return '';
+        var entry = (kind === 'autosave') ? all.autosave : (Array.isArray(all.slots) ? all.slots[idx] : null);
+        if (!entry) return '';
+        return JSON.stringify({
+          schemaVersion: 1,
+          kind: kind,
+          index: idx,
+          exportedAt: Date.now(),
+          slot: entry
+        });
+      };
+
+      window.__dolImportSingleSlot = async function(kind, idx, slotJSON) {
+        var SC = window.SugarCube;
+        if (!SC || !SC.Save || typeof SC.Save.get !== 'function') return false;
+        var wrapped = JSON.parse(slotJSON);
+        var entry = wrapped && wrapped.slot ? wrapped.slot : wrapped;
+        if (!entry) return false;
+        // Write directly through SugarCube storage key so all other slots remain untouched
+        var saveObj = SC.Save.get();
+        if (!saveObj) return false;
+        if (kind === 'autosave') {
+          saveObj.autosave = entry;
+        } else {
+          if (!Array.isArray(saveObj.slots)) saveObj.slots = [];
+          saveObj.slots[idx] = entry;
+        }
+        if (SC.storage && typeof SC.storage.set === 'function') {
+          SC.storage.set('saves', saveObj);
+          return true;
+        }
+        return false;
+      };
+
+      window.__dolDeleteSingleSlot = async function(kind, idx) {
+        try {
+          var SC = window.SugarCube;
+          if (!SC || !SC.Save) return false;
+          if (kind === 'autosave' && SC.Save.autosave && typeof SC.Save.autosave.delete === 'function') {
+            SC.Save.autosave.delete();
+            return true;
+          }
+          if (SC.Save.slots && typeof SC.Save.slots.delete === 'function') {
+            SC.Save.slots.delete(idx);
+            return true;
+          }
+        } catch (err) {
+          postLog('warn', ['Delete slot warning:', err]);
+        }
+        return false;
+      };
+
+      // --- Feature #6: iPad Hardware Keyboard 1-9 Choices + Two-Finger Sidebar Swipe ---
+      window.__dolSwipeSidebarEnabled = true;
+      window.__dolNumberKeysEnabled = true;
+
+      window.__dolConfigureInput = function(swipeEnabled, numberKeysEnabled) {
+        window.__dolSwipeSidebarEnabled = !!swipeEnabled;
+        window.__dolNumberKeysEnabled = !!numberKeysEnabled;
+      };
+
+      window.__dolToggleSidebar = function() {
+        var toggle = document.getElementById('ui-bar-toggle');
+        if (toggle) {
+          toggle.click();
+          return true;
+        }
+        if (window.SugarCube && window.SugarCube.UIBar && typeof window.SugarCube.UIBar.stow === 'function') {
+          var bar = document.getElementById('ui-bar');
+          if (bar && bar.classList.contains('stowed')) {
+            window.SugarCube.UIBar.unstow();
+          } else {
+            window.SugarCube.UIBar.stow();
+          }
+          return true;
+        }
+        return false;
+      };
+
+      document.addEventListener('keydown', function(ev) {
+        if (!window.__dolNumberKeysEnabled) return;
+        if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+        var tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : '';
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || (ev.target && ev.target.isContentEditable)) {
+          return;
+        }
+        if (ev.key >= '1' && ev.key <= '9') {
+          var num = parseInt(ev.key, 10) - 1;
+          var container = document.getElementById('passages') || document.body;
+          var links = container.querySelectorAll('a.link-internal, button.macro-button');
+          var visible = [];
+          for (var i = 0; i < links.length; i++) {
+            var el = links[i];
+            if (el.offsetParent !== null) visible.push(el);
+          }
+          if (visible[num]) {
+            ev.preventDefault();
+            visible[num].click();
+          }
+        }
+      });
+
+      var twoFingerStartX = null;
+      var twoFingerStartY = null;
+      document.addEventListener('touchstart', function(ev) {
+        if (!window.__dolSwipeSidebarEnabled) return;
+        if (ev.touches && ev.touches.length === 2) {
+          twoFingerStartX = (ev.touches[0].clientX + ev.touches[1].clientX) / 2;
+          twoFingerStartY = (ev.touches[0].clientY + ev.touches[1].clientY) / 2;
+        } else {
+          twoFingerStartX = null;
+        }
+      }, { passive: true });
+
+      document.addEventListener('touchend', function(ev) {
+        if (!window.__dolSwipeSidebarEnabled || twoFingerStartX === null) return;
+        if (ev.changedTouches && ev.changedTouches.length > 0) {
+          var dx = ev.changedTouches[0].clientX - twoFingerStartX;
+          var dy = ev.changedTouches[0].clientY - twoFingerStartY;
+          if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+            window.__dolToggleSidebar();
+          }
+        }
+        twoFingerStartX = null;
+      }, { passive: true });
     })();
     """
 }

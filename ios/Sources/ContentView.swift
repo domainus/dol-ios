@@ -54,6 +54,8 @@ struct ContentView: View {
                     reloadToken: reloadToken,
                     effectiveScale: effectiveScale,
                     iPadReadingLayout: displaySettings.iPadReadingLayout,
+                    twoFingerSidebarGesture: displaySettings.twoFingerSidebarGesture,
+                    numberKeyChoices: displaySettings.numberKeyChoices,
                     modStore: modStore,
                     logStore: logStore,
                     bridge: webBridge,
@@ -65,6 +67,24 @@ struct ContentView: View {
                     }
                 )
                 .ignoresSafeArea(.container, edges: .bottom)
+
+                // Feature #6: iPad hardware keyboard shortcuts (zero visual footprint)
+                VStack {
+                    Button("Reload Game") { reloadGame() }
+                        .keyboardShortcut("r", modifiers: .command)
+                    Button("Toggle DoL Manager") { showingControlSheet.toggle() }
+                        .keyboardShortcut("m", modifiers: .command)
+                    Button("Toggle Sidebar") { webBridge.toggleSidebar() }
+                        .keyboardShortcut("b", modifiers: .command)
+                    Button("Sync to iCloud") {
+                        Task { await pushToCloud(force: true) }
+                    }
+                    .keyboardShortcut("s", modifiers: .command)
+                }
+                .frame(width: 0, height: 0)
+                .opacity(0.001)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
                 // Draggable, edge-snapping, viewport-clamped floating manager pill
                 Button {
@@ -78,9 +98,9 @@ struct ContentView: View {
                             Text("\(modStore.mods.filter(\.enabled).count)")
                                 .font(.system(size: hSizeClass == .regular ? 12 : 11, weight: .bold, design: .rounded))
                         }
-                        if cloudSync.pendingRemoteUpdate != nil {
+                        if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty {
                             Circle()
-                                .fill(Color.cyan)
+                                .fill(cloudSync.pendingRemoteUpdate != nil ? Color.cyan : Color.orange)
                                 .frame(width: 7, height: 7)
                         }
                     }
@@ -111,7 +131,6 @@ struct ContentView: View {
                         .onEnded { value in
                             let finalX = min(max(36, pillPos.x + value.translation.width), max(36, safeSize.width - 36))
                             let finalY = min(max(24, pillPos.y + value.translation.height), max(24, safeSize.height - 32))
-                            // Snap gently to the nearer left or right edge so the pill stays out of passage text
                             let snappedX: CGFloat = finalX < safeSize.width * 0.5 ? 40 : max(40, safeSize.width - 40)
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                                 hudRelX = safeSize.width > 0 ? Double(snappedX / safeSize.width) : 0.92
@@ -195,6 +214,7 @@ struct ContentView: View {
                     catalog: catalog,
                     cloudSync: cloudSync,
                     displaySettings: displaySettings,
+                    webBridge: webBridge,
                     viewportWidth: safeSize.width,
                     onReload: reloadGame,
                     onShareFile: { url in
@@ -258,7 +278,6 @@ struct ContentView: View {
     }
 
     private func pullFromCloud() async {
-        // Safety backup of current local state before overwriting
         if let currentPayload = try? await webBridge.exportCloudState(),
            let data = currentPayload.data(using: .utf8) {
             modStore.writePreSyncBackup(data)

@@ -10,6 +10,8 @@ final class DisplaySettings: ObservableObject {
         static let iPadReadingLayout = "dol.display.iPadReadingLayout"
         static let keepScreenAwake = "dol.display.keepScreenAwake"
         static let autoShareExports = "dol.display.autoShareExports"
+        static let twoFingerSidebarGesture = "dol.display.twoFingerSidebarGesture"
+        static let numberKeyChoices = "dol.display.numberKeyChoices"
     }
 
     @Published var autoScale: Bool {
@@ -37,6 +39,14 @@ final class DisplaySettings: ObservableObject {
         didSet { UserDefaults.standard.set(autoShareExports, forKey: Keys.autoShareExports) }
     }
 
+    @Published var twoFingerSidebarGesture: Bool {
+        didSet { UserDefaults.standard.set(twoFingerSidebarGesture, forKey: Keys.twoFingerSidebarGesture) }
+    }
+
+    @Published var numberKeyChoices: Bool {
+        didSet { UserDefaults.standard.set(numberKeyChoices, forKey: Keys.numberKeyChoices) }
+    }
+
     init() {
         let defaults = UserDefaults.standard
         self.autoScale = defaults.object(forKey: Keys.autoScale) as? Bool ?? true
@@ -46,6 +56,8 @@ final class DisplaySettings: ObservableObject {
         let awake = defaults.object(forKey: Keys.keepScreenAwake) as? Bool ?? false
         self.keepScreenAwake = awake
         self.autoShareExports = defaults.object(forKey: Keys.autoShareExports) as? Bool ?? false
+        self.twoFingerSidebarGesture = defaults.object(forKey: Keys.twoFingerSidebarGesture) as? Bool ?? true
+        self.numberKeyChoices = defaults.object(forKey: Keys.numberKeyChoices) as? Bool ?? true
         UIApplication.shared.isIdleTimerDisabled = awake
     }
 

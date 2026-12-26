@@ -8,6 +8,7 @@ struct ControlSheetView: View {
     @ObservedObject var catalog: ModCatalogService
     @ObservedObject var cloudSync: CloudSyncManager
     @ObservedObject var displaySettings: DisplaySettings
+    @ObservedObject var webBridge: WebViewBridge
     let viewportWidth: CGFloat
     let onReload: () -> Void
     let onShareFile: (URL) -> Void
@@ -21,8 +22,19 @@ struct ControlSheetView: View {
     @State private var importError: String?
     @State private var confirmClearCache = false
     @State private var confirmClearOverride = false
+    @State private var confirmClearOverlay = false
     @State private var confirmRestoreCloud = false
-    @State private var logFilter = 0 // 0 = All, 1 = Errors/Warn, 2 = ModLoader
+    @State private var logFilter = 0
+
+    // Feature #1: Mod Profiles
+    @State private var showingNewProfilePrompt = false
+    @State private var newProfileName = ""
+    @State private var missingProfileMods: [ModProfileEntry] = []
+
+    // Feature #4: Save Slot Inspector
+    @State private var saveSlots: [InGameSaveSlot] = []
+    @State private var isLoadingSlots = false
+    @State private var restoringSlotBackup: SlotBackupEntry?
 
     var body: some View {
         NavigationStack {
@@ -43,7 +55,7 @@ struct ControlSheetView: View {
                         modsTab
                             .fileImporter(
                                 isPresented: $showingModImporter,
-                                allowedContentTypes: [.zip],
+                                allowedContentTypes: [.zip, .json],
                                 allowsMultipleSelection: true
                             ) { result in
                                 switch result {
@@ -78,7 +90,12 @@ struct ControlSheetView: View {
                                     if let folderURL = urls.first {
                                         switch cloudSync.setSyncFolder(url: folderURL) {
                                         case .success:
-                                            Task { await cloudSync.checkRemoteSnapshot() }
+                                            Task {
+                                                await cloudSync.checkRemoteSnapshot()
+                                                if cloudSync.syncModsEnabled {
+                                                    await cloudSync.syncMods(with: modStore)
+                                                }
+                                            }
                                         case .failure(let err):
                                             importError = err.localizedDescription
                                         }
@@ -116,13 +133,25 @@ struct ControlSheetView: View {
             } message: {
                 Text(importError ?? "")
             }
+            .alert("Save Mod Profile", isPresented: $showingNewProfilePrompt) {
+                TextField("Profile name (e.g. Story Pack)", text: $newProfileName)
+                Button("Save") {
+                    modStore.saveCurrentAsProfile(name: newProfileName)
+                    newProfileName = ""
+                }
+                Button("Cancel", role: .cancel) {
+                    newProfileName = ""
+                }
+            } message: {
+                Text("Saves your current enabled mods and load order as a switchable preset.")
+            }
         }
         .onAppear {
             modStore.refresh()
         }
     }
 
-    // MARK: - Mods Tab
+    // MARK: - Mods Tab (Profiles, Updates, Disk Overlay, Manual Import)
 
     private var modsTab: some View {
         List {
@@ -138,6 +167,162 @@ struct ControlSheetView: View {
                 }
             }
 
+            // Feature #3: One-Tap Check All Mod Updates
+            if !modStore.mods.isEmpty {
+                Section {
+                    HStack {
+                        Button {
+                            Task { await catalog.checkAllModUpdates(for: modStore.mods) }
+                        } label: {
+                            Label(
+                                catalog.isCheckingUpdates ? "Checking GitHub Releases..." : "Check All Mod Updates",
+                                systemImage: "arrow.triangle.2.circlepath.circle"
+                            )
+                        }
+                        .disabled(catalog.isCheckingUpdates)
+
+                        Spacer()
+
+                        if catalog.isCheckingUpdates {
+                            ProgressView()
+                        } else if !catalog.availableUpdates.isEmpty {
+                            Text("\(catalog.availableUpdates.count) available")
+                                .font(.caption.bold())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.accentColor, in: Capsule())
+                        }
+                    }
+
+                    if !catalog.availableUpdates.isEmpty {
+                        Button {
+                            Task { await catalog.applyAllUpdates(into: modStore) }
+                        } label: {
+                            Label("Update All (\(catalog.availableUpdates.count))", systemImage: "arrow.down.circle.fill")
+                                .fontWeight(.semibold)
+                        }
+
+                        ForEach(catalog.availableUpdates) { update in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(update.modName)
+                                            .font(.subheadline.weight(.semibold))
+                                        Text("\(update.currentTag) → \(update.latestTag)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if catalog.installingIds.contains(update.id) {
+                                        ProgressView()
+                                    } else {
+                                        Button("Update") {
+                                            Task {
+                                                let res = await catalog.applyUpdate(update, into: modStore)
+                                                if case .failure(let err) = res {
+                                                    importError = err.localizedDescription
+                                                }
+                                            }
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.mini)
+                                    }
+                                }
+                                if !update.releaseNotes.isEmpty {
+                                    Text(update.releaseNotes)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(3)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                } header: {
+                    Text("Mod Updates")
+                }
+            }
+
+            // Feature #1: Mod Profiles / Presets
+            Section {
+                Button {
+                    newProfileName = ""
+                    showingNewProfilePrompt = true
+                } label: {
+                    Label("Save Current Load Order as Profile", systemImage: "bookmark.fill")
+                }
+
+                ForEach(modStore.profiles) { profile in
+                    HStack {
+                        Button {
+                            missingProfileMods = modStore.applyProfile(profile)
+                        } label: {
+                            HStack {
+                                Image(systemName: modStore.activeProfileId == profile.id ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(modStore.activeProfileId == profile.id ? Color.accentColor : .secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(profile.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text("\(profile.entries.filter(\.enabled).count) enabled / \(profile.entries.count) total")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        Spacer()
+                        Button {
+                            if let url = modStore.exportProfileToFile(profile) {
+                                onShareFile(url)
+                            }
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            modStore.deleteProfile(profile)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
+
+                if !missingProfileMods.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Missing from active profile:")
+                            .font(.caption.bold())
+                            .foregroundStyle(.orange)
+                        ForEach(missingProfileMods, id: \.filename) { item in
+                            HStack {
+                                Text(item.filename)
+                                    .font(.caption2.monospaced())
+                                    .lineLimit(1)
+                                Spacer()
+                                if let repo = item.sourceGitHubRepo, !repo.isEmpty {
+                                    Button("Install") {
+                                        Task {
+                                            if let catItem = catalog.items.first(where: {
+                                                $0.id == item.sourceCatalogId || $0.githubRepo?.lowercased() == repo.lowercased()
+                                            }) {
+                                                _ = await catalog.installCatalogMod(catItem, into: modStore)
+                                                missingProfileMods.removeAll { $0.filename == item.filename }
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("Mod Profiles (\(modStore.profiles.count))")
+            }
+
             Section {
                 Button {
                     selectedTab = 1
@@ -149,7 +334,7 @@ struct ControlSheetView: View {
                 Button {
                     showingModImporter = true
                 } label: {
-                    Label("Import Local .mod.zip / .zip", systemImage: "plus.circle")
+                    Label("Import .mod.zip or .dolprofile.json", systemImage: "plus.circle")
                 }
 
                 Button {
@@ -158,7 +343,7 @@ struct ControlSheetView: View {
                     Label("Rescan Files/mods Folder", systemImage: "folder.badge.gearshape")
                 }
             } footer: {
-                Text("Mods load top-to-bottom via ModLoader RemoteLoader (/modList.json). Tap Edit below to drag and reorder, or drop .mod.zip files in Files → On My iPhone → Degrees of Lewdity → mods/.")
+                Text("Mods load top-to-bottom via ModLoader RemoteLoader (/modList.json). Tap Edit below to drag and reorder.")
             }
 
             Section("Installed Mods (\(modStore.mods.count))") {
@@ -168,6 +353,10 @@ struct ControlSheetView: View {
                 } else {
                     ForEach(modStore.mods) { mod in
                         let issues = modStore.warnings(for: mod)
+                        let hasManyImages = (mod.bootMetadata?.imageCount ?? 0) >= 20
+                            || mod.filename.lowercased().contains("imagepack")
+                            || mod.filename.lowercased().contains("avatar")
+
                         VStack(alignment: .leading, spacing: 6) {
                             Toggle(isOn: Binding(
                                 get: { mod.enabled },
@@ -191,6 +380,31 @@ struct ControlSheetView: View {
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
+                            }
+
+                            // Feature #5: Auto-Unzip Disk Image Pack Overlay
+                            if hasManyImages && !modStore.isLyraBuild {
+                                Button {
+                                    Task {
+                                        let res = await modStore.extractModToDiskOverlay(mod, disableModAfter: true)
+                                        if case .failure(let err) = res {
+                                            importError = err.localizedDescription
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if modStore.isExtractingOverlay {
+                                            ProgressView().controlSize(.mini)
+                                        } else {
+                                            Image(systemName: "externaldrive.badge.plus")
+                                        }
+                                        Text("Extract \(mod.bootMetadata?.imageCount ?? 0) Images to Disk Overlay (Low RAM)")
+                                    }
+                                    .font(.caption2.weight(.medium))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                .disabled(modStore.isExtractingOverlay)
                             }
 
                             ForEach(issues, id: \.self) { warning in
@@ -219,7 +433,7 @@ struct ControlSheetView: View {
         }
     }
 
-    // MARK: - Saves & iCloud Tab
+    // MARK: - Saves, iCloud Sync & Save Slot Inspector Tab
 
     private var savesAndCloudTab: some View {
         List {
@@ -240,6 +454,12 @@ struct ControlSheetView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                if let modSummary = cloudSync.lastModSyncSummary {
+                    Text(modSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 if let remote = cloudSync.remoteSummary {
                     LabeledContent("Cloud Save") {
                         Text("\(remote.deviceName) • \(remote.updatedAt.formatted(date: .abbreviated, time: .shortened))")
@@ -256,11 +476,17 @@ struct ControlSheetView: View {
                     }
                 } else {
                     Toggle("Auto-Sync on Background & Launch", isOn: $cloudSync.autoSyncEnabled)
+                    Toggle("Sync Mods & Profiles via iCloud", isOn: $cloudSync.syncModsEnabled)
 
                     Button {
-                        Task { await onPushCloudSync(true) }
+                        Task {
+                            await onPushCloudSync(true)
+                            if cloudSync.syncModsEnabled {
+                                await cloudSync.syncMods(with: modStore)
+                            }
+                        }
                     } label: {
-                        Label("Sync Saves to iCloud Now", systemImage: "icloud.and.arrow.up")
+                        Label("Sync Saves & Mods to iCloud Now", systemImage: "icloud.and.arrow.up")
                     }
                     .disabled(cloudSync.isSyncing)
 
@@ -271,12 +497,14 @@ struct ControlSheetView: View {
                     }
                     .disabled(cloudSync.isSyncing)
 
-                    Button {
-                        Task { await cloudSync.checkRemoteSnapshot() }
-                    } label: {
-                        Label("Check for Newer Cloud Save", systemImage: "arrow.triangle.2.circlepath")
+                    if cloudSync.syncModsEnabled {
+                        Button {
+                            Task { await cloudSync.syncMods(with: modStore) }
+                        } label: {
+                            Label("Sync Mods & Profiles Now", systemImage: "puzzlepiece.extension")
+                        }
+                        .disabled(cloudSync.isSyncing)
                     }
-                    .disabled(cloudSync.isSyncing)
 
                     Button("Change iCloud Drive Folder") {
                         showingCloudFolderPicker = true
@@ -287,20 +515,131 @@ struct ControlSheetView: View {
                     }
                 }
             } header: {
-                Text("iCloud Drive Save Sync")
+                Text("iCloud Drive Sync (Saves + Mods)")
             } footer: {
-                Text("Pick any folder inside iCloud Drive (e.g., iCloud Drive → DoL Saves) on both your iPhone and iPad. Works on free AltStore/SideStore accounts with no paid Apple Developer entitlements. A safety backup is always written to saves/backups/ before restoring.")
+                Text("Link the same iCloud Drive folder on iPhone and iPad to sync both save slots and mods without needing paid Apple Developer entitlements.")
             }
 
+            // Feature #4: In-Game Save Slot Inspector
             Section {
-                Text("In-game Save → Save to Disk writes directly to Files → saves/ (and mirrors to your linked iCloud Drive folder under exports/). Tap any save below to share.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                if isLoadingSlots {
+                    HStack {
+                        ProgressView()
+                        Text("Inspecting SugarCube save slots...")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if saveSlots.isEmpty {
+                    Text("No live SugarCube save slots detected yet. Start or load a game and tap Refresh.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(saveSlots) { slot in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(slot.label)
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            slot.occupied ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.15),
+                                            in: Capsule()
+                                        )
+                                    Text(slot.occupied ? slot.title : "Empty")
+                                        .font(.subheadline)
+                                        .foregroundStyle(slot.occupied ? .primary : .secondary)
+                                        .lineLimit(1)
+                                }
+                                if let d = slot.date {
+                                    Text(d.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if slot.occupied {
+                                Button("Backup") {
+                                    Task {
+                                        do {
+                                            let json = try await webBridge.exportSingleSlot(kind: slot.kind, index: slot.index)
+                                            if let url = modStore.saveSlotBackup(jsonString: json, label: "\(slot.label)-\(slot.title)") {
+                                                cloudSync.mirrorExportedSave(fileURL: url)
+                                            }
+                                        } catch {
+                                            importError = error.localizedDescription
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                        .swipeActions {
+                            if slot.occupied {
+                                Button(role: .destructive) {
+                                    Task {
+                                        _ = await webBridge.deleteSingleSlot(kind: slot.kind, index: slot.index)
+                                        await loadSaveSlots()
+                                    }
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("In-Game Save Slots")
+                    Spacer()
+                    Button("Refresh") {
+                        Task { await loadSaveSlots() }
+                    }
+                    .font(.caption)
+                }
+            }
+
+            if !modStore.slotBackups.isEmpty {
+                Section("Single-Slot Backups (\(modStore.slotBackups.count))") {
+                    ForEach(modStore.slotBackups) { backup in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(backup.name)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Text("\(ByteCountFormatter.string(fromByteCount: backup.sizeBytes, countStyle: .file)) • \(backup.modifiedAt.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Restore...") {
+                                restoringSlotBackup = backup
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            Button {
+                                onShareFile(backup.url)
+                            } label: {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                modStore.deleteSlotBackup(backup)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
             }
 
             Section("Exported Save Files (\(modStore.saves.count))") {
                 if modStore.saves.isEmpty {
-                    Text("No exported save files yet.")
+                    Text("Use in-game Save → Save to Disk to write a backup here and mirror it to iCloud Drive.")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(modStore.saves) { entry in
@@ -332,6 +671,9 @@ struct ControlSheetView: View {
                 }
             }
         }
+        .task {
+            await loadSaveSlots()
+        }
         .confirmationDialog("Restore saves from iCloud Drive?", isPresented: $confirmRestoreCloud) {
             Button("Backup Current & Restore from iCloud", role: .destructive) {
                 Task {
@@ -342,9 +684,41 @@ struct ControlSheetView: View {
         } message: {
             Text("Your current local saves will be backed up to saves/backups/ first, then replaced with the iCloud snapshot and reloaded.")
         }
+        .confirmationDialog(
+            "Choose target slot for \(restoringSlotBackup?.name ?? "backup")",
+            isPresented: Binding(
+                get: { restoringSlotBackup != nil },
+                set: { if !$0 { restoringSlotBackup = nil } }
+            )
+        ) {
+            ForEach(0..<8, id: \.self) { idx in
+                Button("Restore into Slot \(idx + 1)") {
+                    guard let backup = restoringSlotBackup else { return }
+                    restoringSlotBackup = nil
+                    Task {
+                        do {
+                            let str = try String(contentsOf: backup.url, encoding: .utf8)
+                            try await webBridge.importSingleSlot(kind: "slot", index: idx, slotJSON: str)
+                            modStore.statusBanner = "Restored backup into Slot \(idx + 1) — reloading"
+                            onReload()
+                            dismiss()
+                        } catch {
+                            importError = error.localizedDescription
+                        }
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) { restoringSlotBackup = nil }
+        }
     }
 
-    // MARK: - Display, Game & Logs Tab
+    private func loadSaveSlots() async {
+        isLoadingSlots = true
+        saveSlots = await webBridge.inspectSaveSlots()
+        isLoadingSlots = false
+    }
+
+    // MARK: - Display, Controls, Overlay & Logs Tab
 
     private var displayAndLogsTab: some View {
         List {
@@ -374,8 +748,18 @@ struct ControlSheetView: View {
                 Toggle("Auto-Open Share Sheet on Save Export", isOn: $displaySettings.autoShareExports)
             } header: {
                 Text("Display & Scaling")
-            } footer: {
-                Text("Auto-Scale adapts text and layout for iPhone, iPad portrait/landscape, and Split View. Comfortable Reading Width prevents ultra-wide lines on iPad screens.")
+            }
+
+            // Feature #6: Touch Gestures & Hardware Keyboard Shortcuts
+            Section {
+                Toggle("Two-Finger Swipe Toggles Sidebar", isOn: $displaySettings.twoFingerSidebarGesture)
+                Toggle("Number Keys (1–9) Pick Choices", isOn: $displaySettings.numberKeyChoices)
+                LabeledContent("Reload Game", value: "⌘R")
+                LabeledContent("Open/Close Manager", value: "⌘M")
+                LabeledContent("Toggle Sidebar", value: "⌘B")
+                LabeledContent("Quick iCloud Sync", value: "⌘S")
+            } header: {
+                Text("Gestures & iPad Keyboard")
             }
 
             Section("Bundled Release") {
@@ -391,6 +775,7 @@ struct ControlSheetView: View {
                 }
 
                 LabeledContent("Active Root", value: modStore.hasCustomGameOverride ? "Files/game/ override" : "Bundled IPA")
+                LabeledContent("Disk Image Overlay", value: "\(modStore.diskOverlayFileCount) file(s)")
             }
 
             Section {
@@ -406,8 +791,14 @@ struct ControlSheetView: View {
             }
 
             Section {
-                Button("Rescan Files/game/ Override") {
+                Button("Rescan Files & Overlay") {
                     modStore.refresh()
+                }
+
+                if modStore.diskOverlayFileCount > 0 {
+                    Button("Clear Disk Image Overlay (\(modStore.diskOverlayFileCount) files)", role: .destructive) {
+                        confirmClearOverlay = true
+                    }
                 }
 
                 if modStore.hasCustomGameOverride {
@@ -421,8 +812,6 @@ struct ControlSheetView: View {
                 }
             } header: {
                 Text("Maintenance")
-            } footer: {
-                Text("To override the bundled game without reinstalling the IPA, drop an extracted game HTML + img/ folder into Files → On My iPhone → Degrees of Lewdity → game/.")
             }
 
             Section {
@@ -455,6 +844,12 @@ struct ControlSheetView: View {
                         .font(.caption)
                     }
                 }
+            }
+        }
+        .confirmationDialog("Clear extracted disk image overlay?", isPresented: $confirmClearOverlay) {
+            Button("Clear img-overrides/ & Reload", role: .destructive) {
+                modStore.clearDiskOverlay()
+                onReload()
             }
         }
         .confirmationDialog("Remove custom game override?", isPresented: $confirmClearOverride) {

@@ -62,13 +62,21 @@ struct DoLApp: App {
                     modStore.refresh()
                     server.verifyOrRestart()
                     if cloudSync.isConfigured && cloudSync.autoSyncEnabled {
-                        Task { await cloudSync.checkRemoteSnapshot() }
+                        Task {
+                            await cloudSync.checkRemoteSnapshot()
+                            if cloudSync.syncModsEnabled {
+                                await cloudSync.syncMods(with: modStore)
+                            }
+                        }
                     }
                 case .background:
                     if cloudSync.isConfigured && cloudSync.autoSyncEnabled {
                         Task {
                             if let payload = try? await webBridge.exportCloudState() {
                                 _ = await cloudSync.pushSnapshot(payloadJSON: payload, force: false)
+                            }
+                            if cloudSync.syncModsEnabled {
+                                await cloudSync.syncMods(with: modStore)
                             }
                         }
                     }

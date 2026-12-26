@@ -20,6 +20,20 @@ struct ModEntry: Identifiable, Codable, Equatable {
     }
 }
 
+struct ModProfileEntry: Codable, Equatable {
+    let filename: String
+    let enabled: Bool
+    let sourceCatalogId: String?
+    let sourceGitHubRepo: String?
+}
+
+struct ModProfile: Identifiable, Codable, Equatable {
+    let id: String
+    var name: String
+    var updatedAt: Date
+    var entries: [ModProfileEntry]
+}
+
 struct BundleMetadata: Codable, Equatable {
     let source: String
     let variant: String
@@ -38,10 +52,28 @@ struct SaveFileEntry: Identifiable, Equatable {
     var id: String { url.path }
 }
 
+struct SlotBackupEntry: Identifiable, Equatable {
+    let url: URL
+    let name: String
+    let modifiedAt: Date
+    let sizeBytes: Int64
+
+    var id: String { url.path }
+}
+
 @MainActor
 final class ModStore: ObservableObject {
     @Published private(set) var mods: [ModEntry] = []
+    @Published private(set) var profiles: [ModProfile] = []
+    @Published var activeProfileId: String? {
+        didSet {
+            UserDefaults.standard.set(activeProfileId, forKey: "dol.mods.activeProfileId")
+        }
+    }
     @Published private(set) var saves: [SaveFileEntry] = []
+    @Published private(set) var slotBackups: [SlotBackupEntry] = []
+    @Published private(set) var diskOverlayFileCount: Int = 0
+    @Published private(set) var isExtractingOverlay: Bool = false
     @Published private(set) var hasCustomGameOverride: Bool = false
     @Published private(set) var bundleMetadata: BundleMetadata?
     @Published var pendingReload: Bool = false
@@ -55,8 +87,10 @@ final class ModStore: ObservableObject {
     let gameOverrideDirectoryURL: URL
     let savesDirectoryURL: URL
     let backupsDirectoryURL: URL
+    let slotBackupsDirectoryURL: URL
     let imgOverridesDirectoryURL: URL
-    private let configURL: URL
+    let configURL: URL
+    let profilesURL: URL
 
     var bundledGameDirectoryURL: URL? {
         Bundle.main.resourceURL?.appendingPathComponent("GameBundle", isDirectory: true)
@@ -77,28 +111,41 @@ final class ModStore: ObservableObject {
         self.gameOverrideDirectoryURL = docs.appendingPathComponent("game", isDirectory: true)
         self.savesDirectoryURL = docs.appendingPathComponent("saves", isDirectory: true)
         self.backupsDirectoryURL = savesDirectoryURL.appendingPathComponent("backups", isDirectory: true)
+        self.slotBackupsDirectoryURL = savesDirectoryURL.appendingPathComponent("slots", isDirectory: true)
         self.imgOverridesDirectoryURL = docs.appendingPathComponent("img-overrides", isDirectory: true)
         self.configURL = docs.appendingPathComponent("mod-config.json", isDirectory: false)
+        self.profilesURL = docs.appendingPathComponent("mod-profiles.json", isDirectory: false)
+        self.activeProfileId = UserDefaults.standard.string(forKey: "dol.mods.activeProfileId")
 
         ensureDirectories()
         loadBundleMetadata()
+        loadProfiles()
         refresh()
     }
 
     func ensureDirectories() {
         let fm = FileManager.default
-        for dir in [modsDirectoryURL, gameOverrideDirectoryURL, savesDirectoryURL, backupsDirectoryURL, imgOverridesDirectoryURL] {
-            if !fm.fileExists(atPath: dir.path) {
-                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            }
+        let dirs = [
+            modsDirectoryURL,
+            gameOverrideDirectoryURL,
+            savesDirectoryURL,
+            backupsDirectoryURL,
+            slotBackupsDirectoryURL,
+            imgOverridesDirectoryURL,
+        ]
+        for dir in dirs where !fm.fileExists(atPath: dir.path) {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
     }
 
     func refresh() {
         ensureDirectories()
         syncModsFromDisk()
+        loadProfiles()
         refreshSaves()
+        refreshSlotBackups()
         refreshGameOverrideStatus()
+        refreshDiskOverlayCount()
         onConfigChanged?()
     }
 
@@ -124,7 +171,6 @@ final class ModStore: ObservableObject {
             savedEntries = decoded.filter { zipSet.contains($0.filename) }
         }
 
-        // Backfill boot.json metadata for any mod that hasn't been inspected yet
         for idx in savedEntries.indices where savedEntries[idx].bootMetadata == nil {
             let fileURL = modsDirectoryURL.appendingPathComponent(savedEntries[idx].filename)
             savedEntries[idx].bootMetadata = ZipInspector.inspectModArchive(at: fileURL)
@@ -148,6 +194,133 @@ final class ModStore: ObservableObject {
             try? data.write(to: configURL, options: .atomic)
         }
     }
+
+    // MARK: - Mod Profiles (Feature #1)
+
+    private func loadProfiles() {
+        guard let data = try? Data(contentsOf: profilesURL),
+              let decoded = try? JSONDecoder().decode([ModProfile].self, from: data) else {
+            return
+        }
+        profiles = decoded.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private func persistProfiles() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(profiles) {
+            try? data.write(to: profilesURL, options: .atomic)
+        }
+    }
+
+    func saveCurrentAsProfile(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let entries = mods.map {
+            ModProfileEntry(
+                filename: $0.filename,
+                enabled: $0.enabled,
+                sourceCatalogId: $0.sourceCatalogId,
+                sourceGitHubRepo: $0.sourceGitHubRepo
+            )
+        }
+        if let idx = profiles.firstIndex(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            profiles[idx].entries = entries
+            profiles[idx].updatedAt = Date()
+            activeProfileId = profiles[idx].id
+        } else {
+            let profile = ModProfile(id: UUID().uuidString, name: trimmed, updatedAt: Date(), entries: entries)
+            profiles.insert(profile, at: 0)
+            activeProfileId = profile.id
+        }
+        persistProfiles()
+        statusBanner = "Saved mod profile “\(trimmed)”"
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    /// Applies a saved profile's load order and enabled states to installed mods.
+    /// Returns any profile entries whose `.mod.zip` is not yet installed locally.
+    @discardableResult
+    func applyProfile(_ profile: ModProfile) -> [ModProfileEntry] {
+        var byFile = Dictionary(uniqueKeysWithValues: mods.map { ($0.filename, $0) })
+        var ordered: [ModEntry] = []
+        var missing: [ModProfileEntry] = []
+
+        for item in profile.entries {
+            if var found = byFile.removeValue(forKey: item.filename) {
+                found.enabled = item.enabled
+                ordered.append(found)
+            } else {
+                missing.append(item)
+            }
+        }
+
+        // Keep any extra locally installed mods disabled at the bottom so nothing is deleted
+        for remaining in mods where byFile[remaining.filename] != nil {
+            var copy = remaining
+            copy.enabled = false
+            ordered.append(copy)
+        }
+
+        mods = ordered
+        activeProfileId = profile.id
+        persistModConfig()
+        pendingReload = true
+        onConfigChanged?()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+
+        if missing.isEmpty {
+            statusBanner = "Switched to profile “\(profile.name)” — tap Reload"
+        } else {
+            statusBanner = "Profile “\(profile.name)” applied (\(missing.count) mod(s) not installed)"
+        }
+        return missing
+    }
+
+    func deleteProfile(_ profile: ModProfile) {
+        profiles.removeAll { $0.id == profile.id }
+        if activeProfileId == profile.id {
+            activeProfileId = nil
+        }
+        persistProfiles()
+    }
+
+    func exportProfileToFile(_ profile: ModProfile) -> URL? {
+        ensureDirectories()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(profile) else { return nil }
+        let safe = sanitizeFilename(profile.name, fallbackExt: "json")
+        let filename = safe.lowercased().hasSuffix(".json") ? safe : "\(safe).dolprofile.json"
+        let url = documentsURL.appendingPathComponent(filename)
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    func importProfile(from url: URL) -> Result<ModProfile, Error> {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            let decoded = try JSONDecoder().decode(ModProfile.self, from: data)
+            if let idx = profiles.firstIndex(where: { $0.id == decoded.id }) {
+                profiles[idx] = decoded
+            } else {
+                profiles.insert(decoded, at: 0)
+            }
+            persistProfiles()
+            statusBanner = "Imported profile “\(decoded.name)”"
+            return .success(decoded)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    // MARK: - Mod Toggling, Ordering, Deletion & QA Warnings
 
     func toggleMod(_ filename: String, enabled: Bool) {
         guard let idx = mods.firstIndex(where: { $0.filename == filename }) else { return }
@@ -183,7 +356,6 @@ final class ModStore: ObservableObject {
         }
     }
 
-    /// Returns human-readable QA warnings for a mod (invalid boot.json, missing/misordered dependencies, Lyra conflicts).
     func warnings(for mod: ModEntry) -> [String] {
         var issues: [String] = []
         guard let meta = mod.bootMetadata else { return issues }
@@ -237,6 +409,73 @@ final class ModStore: ObservableObject {
         return nil
     }
 
+    // MARK: - Auto-Unzip Disk Image Overlay (Feature #5)
+
+    func extractModToDiskOverlay(_ mod: ModEntry, disableModAfter: Bool = true) async -> Result<ZipExtractResult, Error> {
+        let zipURL = modsDirectoryURL.appendingPathComponent(mod.filename)
+        let destURL = imgOverridesDirectoryURL
+        isExtractingOverlay = true
+        defer { isExtractingOverlay = false }
+
+        let result: Result<ZipExtractResult, Error> = await Task.detached(priority: .userInitiated) {
+            do {
+                let res = try ZipInspector.extractImageOverlay(from: zipURL, to: destURL)
+                return .success(res)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        switch result {
+        case .success(let stats):
+            refreshDiskOverlayCount()
+            if disableModAfter && stats.extractedCount > 0 {
+                toggleMod(mod.filename, enabled: false)
+            }
+            pendingReload = true
+            statusBanner = "Extracted \(stats.extractedCount) images to Disk Overlay — tap Reload"
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .failure(let err):
+            statusBanner = "Overlay extract failed: \(err.localizedDescription)"
+        }
+        return result
+    }
+
+    func refreshDiskOverlayCount() {
+        let dir = imgOverridesDirectoryURL
+        Task.detached(priority: .utility) { [weak self] in
+            var count = 0
+            if let enumerator = FileManager.default.enumerator(
+                at: dir,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                for case let url as URL in enumerator {
+                    if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                        count += 1
+                    }
+                }
+            }
+            await MainActor.run {
+                self?.diskOverlayFileCount = count
+            }
+        }
+    }
+
+    func clearDiskOverlay() {
+        let fm = FileManager.default
+        if let items = try? fm.contentsOfDirectory(at: imgOverridesDirectoryURL, includingPropertiesForKeys: nil) {
+            for item in items {
+                try? fm.removeItem(at: item)
+            }
+        }
+        diskOverlayFileCount = 0
+        pendingReload = true
+        statusBanner = "Cleared disk image overlay — tap Reload"
+    }
+
+    // MARK: - Installing Mods
+
     @discardableResult
     func installDownloadedMod(
         data: Data,
@@ -253,7 +492,6 @@ final class ModStore: ObservableObject {
             try data.write(to: destURL, options: .atomic)
             let bootMeta = ZipInspector.inspectModArchive(at: destURL)
 
-            // If updating an existing catalog mod whose filename changed, remove old file cleanly
             if let catalogId, let existing = mods.first(where: { $0.sourceCatalogId == catalogId && $0.filename != safeName }) {
                 let oldURL = modsDirectoryURL.appendingPathComponent(existing.filename)
                 try? FileManager.default.removeItem(at: oldURL)
@@ -304,9 +542,15 @@ final class ModStore: ObservableObject {
         }
 
         let filename = sourceURL.lastPathComponent
+        if filename.lowercased().hasSuffix(".json") {
+            if case .success(let profile) = importProfile(from: sourceURL) {
+                return .success(profile.name)
+            }
+        }
+
         guard filename.lowercased().hasSuffix(".zip") else {
             return .failure(NSError(domain: "DoLModStore", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Only .zip or .mod.zip mod archives are supported."
+                NSLocalizedDescriptionKey: "Only .zip / .mod.zip mod archives or .dolprofile.json files are supported."
             ]))
         }
 
@@ -323,6 +567,8 @@ final class ModStore: ObservableObject {
             return .failure(error)
         }
     }
+
+    // MARK: - Saves & Single-Slot Backups (Feature #4)
 
     func saveExportedData(_ data: Data, suggestedFilename: String) -> URL? {
         ensureDirectories()
@@ -341,6 +587,50 @@ final class ModStore: ObservableObject {
         }
     }
 
+    func saveSlotBackup(jsonString: String, label: String) -> URL? {
+        ensureDirectories()
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let base = sanitizeFilename(label, fallbackExt: "json")
+        let name = "\(base)-\(formatter.string(from: Date())).slot.json"
+        let dest = slotBackupsDirectoryURL.appendingPathComponent(name)
+        guard let data = jsonString.data(using: .utf8) else { return nil }
+        do {
+            try data.write(to: dest, options: .atomic)
+            refreshSlotBackups()
+            statusBanner = "Backed up slot: \(name)"
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return dest
+        } catch {
+            statusBanner = "Slot backup failed: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    func refreshSlotBackups() {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+        let files = (try? fm.contentsOfDirectory(at: slotBackupsDirectoryURL, includingPropertiesForKeys: keys)) ?? []
+        slotBackups = files.compactMap { url in
+            guard !url.lastPathComponent.hasPrefix("."),
+                  let values = try? url.resourceValues(forKeys: Set(keys)),
+                  values.isRegularFile == true else {
+                return nil
+            }
+            return SlotBackupEntry(
+                url: url,
+                name: url.lastPathComponent,
+                modifiedAt: values.contentModificationDate ?? .distantPast,
+                sizeBytes: Int64(values.fileSize ?? 0)
+            )
+        }.sorted { $0.modifiedAt > $1.modifiedAt }
+    }
+
+    func deleteSlotBackup(_ entry: SlotBackupEntry) {
+        try? FileManager.default.removeItem(at: entry.url)
+        refreshSlotBackups()
+    }
+
     func writePreSyncBackup(_ data: Data) {
         ensureDirectories()
         let formatter = DateFormatter()
@@ -349,7 +639,6 @@ final class ModStore: ObservableObject {
         let dest = backupsDirectoryURL.appendingPathComponent(name)
         try? data.write(to: dest, options: .atomic)
 
-        // Keep only the 10 most recent safety backups
         let fm = FileManager.default
         if let files = try? fm.contentsOfDirectory(
             at: backupsDirectoryURL,
