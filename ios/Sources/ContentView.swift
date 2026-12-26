@@ -131,7 +131,6 @@ struct ContentView: View {
                                     }
                                 }
                             )
-                            .ignoresSafeArea(.container, edges: useNativeInGameChrome && !isIPadLayout ? [] : .bottom)
 
                             // Collapsed iPad sidebar restore button
                             if useNativeInGameChrome && isIPadLayout && !iPadSidebarVisible {

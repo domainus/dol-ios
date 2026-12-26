@@ -109,7 +109,7 @@ struct ModBrowserView: View {
                 // Category chips + English filter
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        Toggle("EN", isOn: $englishOnly)
+                        Toggle(englishOnly ? "EN (\(catalog.items.filter(\.supportsEnglish).count))" : "All (\(catalog.items.count))", isOn: $englishOnly)
                             .toggleStyle(.button)
                             .controlSize(.mini)
 

@@ -60,7 +60,7 @@ final class ModCatalogService: ObservableObject {
     private static let customCatalogKey = "dol.catalog.customURL"
     private static let userAgent = "OpenAI File Downloader, XaiImageApiFetch/1.0"
 
-    @Published private(set) var items: [CatalogModItem] = ModCatalogService.fallbackItems
+    @Published private(set) var items: [CatalogModItem] = ModCatalogService.loadBundledCatalog()
     @Published private(set) var isLoadingCatalog: Bool = false
     @Published private(set) var isCheckingUpdates: Bool = false
     @Published private(set) var availableUpdates: [ModUpdateCandidate] = []
@@ -379,6 +379,16 @@ final class ModCatalogService: ObservableObject {
         }
         let parts = trimmed.split(separator: "/")
         return parts.count == 2 && !trimmed.contains("://") && !trimmed.contains(" ")
+    }
+
+    static func loadBundledCatalog() -> [CatalogModItem] {
+        if let url = Bundle.main.url(forResource: "mods", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let doc = try? JSONDecoder().decode(CatalogDocument.self, from: data),
+           !doc.mods.isEmpty {
+            return doc.mods
+        }
+        return fallbackItems
     }
 
     static let fallbackItems: [CatalogModItem] = [

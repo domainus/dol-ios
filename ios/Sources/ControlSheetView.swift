@@ -18,7 +18,6 @@ struct ControlSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedTab = 0
     @State private var showingModImporter = false
-    @State private var showingCloudFolderPicker = false
     @State private var importError: String?
     @State private var confirmClearCache = false
     @State private var confirmClearOverride = false
@@ -80,28 +79,6 @@ struct ControlSheetView: View {
                         )
                     case 2:
                         savesAndCloudTab
-                            .sheet(isPresented: $showingCloudFolderPicker) {
-                                FolderPickerView(
-                                    onPicked: { folderURL in
-                                        showingCloudFolderPicker = false
-                                        switch cloudSync.setSyncFolder(url: folderURL) {
-                                        case .success:
-                                            Task {
-                                                await cloudSync.checkRemoteSnapshot()
-                                                if cloudSync.syncModsEnabled {
-                                                    await cloudSync.syncMods(with: modStore)
-                                                }
-                                            }
-                                        case .failure(let err):
-                                            importError = err.localizedDescription
-                                        }
-                                    },
-                                    onCancel: {
-                                        showingCloudFolderPicker = false
-                                    }
-                                )
-                                .ignoresSafeArea()
-                            }
                     default:
                         displayAndLogsTab
                     }
@@ -467,7 +444,7 @@ struct ControlSheetView: View {
 
                 if !cloudSync.isConfigured {
                     Button {
-                        showingCloudFolderPicker = true
+                        openICloudFolderPicker()
                     } label: {
                         Label("Link iCloud Drive Folder", systemImage: "folder.badge.plus")
                             .fontWeight(.semibold)
@@ -505,7 +482,7 @@ struct ControlSheetView: View {
                     }
 
                     Button("Change iCloud Drive Folder") {
-                        showingCloudFolderPicker = true
+                        openICloudFolderPicker()
                     }
 
                     Button("Unlink iCloud Folder", role: .destructive) {
@@ -515,7 +492,7 @@ struct ControlSheetView: View {
             } header: {
                 Text("iCloud Drive Sync (Saves + Mods)")
             } footer: {
-                Text("Tap Link iCloud Drive Folder, navigate into a folder inside iCloud Drive (for example, create “DoL Saves”), and tap Open in the top-right corner. Repeat on iPad/iPhone to sync both saves and mods with zero paid Apple Developer entitlements.")
+                Text("Tip: iOS does not allow selecting the root “iCloud Drive” folder itself. Create or open a subfolder inside iCloud Drive (such as “DoL Saves”), then tap Open in the top-right corner.")
             }
 
             // Feature #4: In-Game Save Slot Inspector
@@ -708,6 +685,27 @@ struct ControlSheetView: View {
             }
             Button("Cancel", role: .cancel) { restoringSlotBackup = nil }
         }
+    }
+
+    private func openICloudFolderPicker() {
+        FolderPickerPresenter.shared.presentFolderPicker(
+            onPicked: { folderURL in
+                logStore.append("info", message: "Picked sync folder: \(folderURL.path)")
+                switch cloudSync.setSyncFolder(url: folderURL) {
+                case .success:
+                    modStore.statusBanner = "Linked iCloud folder: \(folderURL.lastPathComponent)"
+                    Task {
+                        await cloudSync.checkRemoteSnapshot()
+                        if cloudSync.syncModsEnabled {
+                            await cloudSync.syncMods(with: modStore)
+                        }
+                    }
+                case .failure(let err):
+                    importError = err.localizedDescription
+                }
+            },
+            onCancel: {}
+        )
     }
 
     private func loadSaveSlots() async {

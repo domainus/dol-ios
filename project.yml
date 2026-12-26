@@ -28,6 +28,8 @@ targets:
     sources:
       - path: ios/Sources
       - path: ios/Assets.xcassets
+      - path: catalog/mods.json
+        buildPhase: resources
       - path: ios/GameBundle
         type: folder
         optional: true
