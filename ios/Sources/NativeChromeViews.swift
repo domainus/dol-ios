@@ -201,6 +201,7 @@ struct NativeIPadSidebarView: View {
     @ObservedObject var modStore: ModStore
     @ObservedObject var cloudSync: CloudSyncManager
     @ObservedObject var catalog: ModCatalogService
+    @Environment(\.colorScheme) private var colorScheme
     let onClickDOMButton: (MirroredDOMButton) -> Void
     let onCloseOverlay: () -> Void
     let onOpenManager: () -> Void
@@ -401,10 +402,10 @@ struct NativeIPadSidebarView: View {
                     if !hud.tipText.isEmpty {
                         Text(hud.tipText)
                             .font(.caption2)
-                            .foregroundStyle(.yellow.opacity(0.95))
+                            .foregroundStyle(colorScheme == .light ? Color(red: 0.58, green: 0.36, blue: 0.0) : Color.yellow.opacity(0.95))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
-                            .liquidGlassCard(cornerRadius: 14, tint: .yellow)
+                            .liquidGlassCard(cornerRadius: 14, tint: colorScheme == .light ? .orange : .yellow)
                     }
 
                     // Core Game Overlays Grid
@@ -486,7 +487,7 @@ struct NativeIPadSidebarView: View {
                             Image(systemName: modStore.pendingReload ? "arrow.clockwise.circle.fill" : "slider.horizontal.3")
                             Text("DoL Manager")
                                 .font(.caption.weight(.semibold))
-                            if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty {
+                            if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty || catalog.availableAppUpdate != nil {
                                 Circle()
                                     .fill(cloudSync.pendingRemoteUpdate != nil ? Color.cyan : Color.orange)
                                     .frame(width: 7, height: 7)
@@ -521,11 +522,15 @@ struct NativeIPadSidebarView: View {
 struct NativeIPhoneTopBar: View {
     @ObservedObject var hud: GameHUDState
     @Binding var isExpanded: Bool
+    let maxDrawerHeight: CGFloat
+    let isCompactHeight: Bool
     let onCloseOverlay: () -> Void
     let onHistoryBack: () -> Void
     let onHistoryForward: () -> Void
     let onToggleErrorReporter: () -> Void
     let onInspectPortrait: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         LiquidGlassGroup(spacing: 10) {
@@ -596,7 +601,7 @@ struct NativeIPhoneTopBar: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, isCompactHeight ? 6 : 9)
                     .liquidGlassCapsule(interactive: true)
 
                     if hud.errorCount > 0 {
@@ -711,7 +716,7 @@ struct NativeIPhoneTopBar: View {
                             if !hud.tipText.isEmpty {
                                 Text(hud.tipText)
                                     .font(.caption2)
-                                    .foregroundStyle(.yellow.opacity(0.95))
+                                    .foregroundStyle(colorScheme == .light ? Color(red: 0.58, green: 0.36, blue: 0.0) : Color.yellow.opacity(0.95))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
 
@@ -751,7 +756,7 @@ struct NativeIPhoneTopBar: View {
                         }
                         .padding(14)
                     }
-                    .frame(maxHeight: 336)
+                    .frame(maxHeight: maxDrawerHeight)
                     .liquidGlassCard(cornerRadius: 24)
                     .padding(.horizontal, 12)
                     .transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
@@ -768,6 +773,7 @@ struct NativeIPhoneBottomBar: View {
     @ObservedObject var modStore: ModStore
     @ObservedObject var cloudSync: CloudSyncManager
     @ObservedObject var catalog: ModCatalogService
+    let isCompactHeight: Bool
     let onClickDOMButton: (MirroredDOMButton) -> Void
     let onOpenManager: () -> Void
     let onSwitchToClassic: () -> Void
@@ -874,13 +880,13 @@ struct NativeIPhoneBottomBar: View {
                 Button(action: onOpenManager) {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: modStore.pendingReload ? "arrow.clockwise" : "slider.horizontal.3")
-                            .font(.system(size: 18, weight: .semibold))
-                            .frame(width: 50, height: 50)
-                        if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty || modStore.pendingReload {
+                            .font(.system(size: isCompactHeight ? 16 : 18, weight: .semibold))
+                            .frame(width: isCompactHeight ? 42 : 50, height: isCompactHeight ? 42 : 50)
+                        if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty || catalog.availableAppUpdate != nil || modStore.pendingReload {
                             Circle()
                                 .fill(cloudSync.pendingRemoteUpdate != nil ? Color.cyan : Color.orange)
                                 .frame(width: 8, height: 8)
-                                .offset(x: -9, y: 9)
+                                .offset(x: isCompactHeight ? -7 : -9, y: isCompactHeight ? 7 : 9)
                         }
                     }
                     .foregroundStyle(modStore.pendingReload ? Color.accentColor : .primary)
@@ -890,7 +896,7 @@ struct NativeIPhoneBottomBar: View {
                 .accessibilityLabel("Open DoL Manager")
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 6)
+            .padding(.bottom, isCompactHeight ? 2 : 6)
         }
     }
 
@@ -927,6 +933,7 @@ struct NativeIPhoneBottomBar: View {
 struct CharacterPortraitSheet: View {
     @ObservedObject var hud: GameHUDState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
 
@@ -1020,10 +1027,10 @@ struct CharacterPortraitSheet: View {
                     if !hud.tipText.isEmpty {
                         Text(hud.tipText)
                             .font(.caption)
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(colorScheme == .light ? Color(red: 0.58, green: 0.36, blue: 0.0) : Color.yellow)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
-                            .background(Color.yellow.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background((colorScheme == .light ? Color.orange : Color.yellow).opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
                 .padding()

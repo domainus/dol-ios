@@ -136,10 +136,26 @@ struct ContentView: View {
 
                         // Layer 2 (iPhone): Floating Liquid Glass Top Status Pill + Bottom Tab Dock
                         if useNativeInGameChrome && !isIPadLayout {
+                            let compactHeight = safeSize.height < 500
+                            let maxDrawerH = min(336, max(160, safeSize.height * 0.58))
+
+                            if iPhoneStatsExpanded {
+                                Color.black.opacity(0.001)
+                                    .ignoresSafeArea()
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                            iPhoneStatsExpanded = false
+                                        }
+                                    }
+                            }
+
                             VStack(spacing: 0) {
                                 NativeIPhoneTopBar(
                                     hud: hudState,
                                     isExpanded: $iPhoneStatsExpanded,
+                                    maxDrawerHeight: maxDrawerH,
+                                    isCompactHeight: compactHeight,
                                     onCloseOverlay: {
                                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                         webBridge.closeActiveOverlay()
@@ -165,6 +181,7 @@ struct ContentView: View {
                                     modStore: modStore,
                                     cloudSync: cloudSync,
                                     catalog: catalog,
+                                    isCompactHeight: compactHeight,
                                     onClickDOMButton: { btn in
                                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                         iPhoneStatsExpanded = false
@@ -269,7 +286,7 @@ struct ContentView: View {
                                 Text("\(modStore.mods.filter(\.enabled).count)")
                                     .font(.system(size: isIPadLayout ? 12 : 11, weight: .bold, design: .rounded))
                             }
-                            if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty {
+                            if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty || catalog.availableAppUpdate != nil {
                                 Circle()
                                     .fill(cloudSync.pendingRemoteUpdate != nil ? Color.cyan : Color.orange)
                                     .frame(width: 7, height: 7)
@@ -406,6 +423,13 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(displaySettings.appleThemeEnabled ? displaySettings.themeAppearance.preferredColorScheme : .dark)
+        .onChange(of: hudState.passageTitle) { _ in
+            if iPhoneStatsExpanded {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    iPhoneStatsExpanded = false
+                }
+            }
+        }
         .onChange(of: modStore.statusBanner) { newValue in
             guard newValue != nil else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) {

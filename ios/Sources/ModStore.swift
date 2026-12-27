@@ -356,6 +356,44 @@ final class ModStore: ObservableObject {
         }
     }
 
+    func missingDependencies(for mod: ModEntry) -> [ModDependency] {
+        guard mod.enabled, let meta = mod.bootMetadata, !meta.dependencies.isEmpty else { return [] }
+        let enabledAll = Set(mods.filter(\.enabled).map { $0.displayName.lowercased() })
+        let enabledNorm = Set(mods.filter(\.enabled).map { Self.normalizeModName($0.displayName) })
+        var ignoredBuiltins: Set<String> = [
+            "modloader", "gameversion", "modloadergui", "sugarcube",
+            "twee2", "tweereplacer", "beautify", "imageloaderhook"
+        ]
+        if isLyraBuild {
+            ignoredBuiltins.insert("simpleframeworks")
+        }
+        var missing: [ModDependency] = []
+        for dep in meta.dependencies {
+            let depLower = dep.modName.lowercased()
+            let depNorm = Self.normalizeModName(dep.modName)
+            if ignoredBuiltins.contains(depNorm) || depLower.contains("modloader") || depLower.contains("dol") {
+                continue
+            }
+            if !enabledAll.contains(depLower) && !enabledNorm.contains(depNorm) {
+                missing.append(dep)
+            }
+        }
+        return missing
+    }
+
+    func promoteModToTop(_ filename: String) {
+        guard let idx = mods.firstIndex(where: { $0.filename == filename }), idx > 0 else { return }
+        let entry = mods.remove(at: idx)
+        mods.insert(entry, at: 0)
+        persistConfig()
+        pendingReload = true
+        onConfigChanged?()
+    }
+
+    static func normalizeModName(_ raw: String) -> String {
+        raw.lowercased().replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression)
+    }
+
     func warnings(for mod: ModEntry) -> [String] {
         var issues: [String] = []
         guard let meta = mod.bootMetadata else { return issues }
@@ -367,19 +405,25 @@ final class ModStore: ObservableObject {
         }
         if mod.enabled, !meta.dependencies.isEmpty {
             let enabledEarlier = enabledModNamesBefore(mod.filename)
+            let enabledEarlierNorm = Set(enabledEarlier.map { Self.normalizeModName($0) })
             let enabledAll = Set(mods.filter(\.enabled).map { $0.displayName.lowercased() })
-            let ignoredBuiltins: Set<String> = [
+            let enabledAllNorm = Set(enabledAll.map { Self.normalizeModName($0) })
+            var ignoredBuiltins: Set<String> = [
                 "modloader", "gameversion", "modloadergui", "sugarcube",
-                "twee2", "tweereplacer", "beautify", "imageloaderhook", "simpleframeworks"
+                "twee2", "tweereplacer", "beautify", "imageloaderhook"
             ]
+            if isLyraBuild {
+                ignoredBuiltins.insert("simpleframeworks")
+            }
             for dep in meta.dependencies {
                 let depLower = dep.modName.lowercased()
-                if ignoredBuiltins.contains(depLower) || depLower.contains("modloader") || depLower.contains("dol") {
+                let depNorm = Self.normalizeModName(dep.modName)
+                if ignoredBuiltins.contains(depNorm) || depLower.contains("modloader") || depLower.contains("dol") {
                     continue
                 }
-                if !enabledAll.contains(depLower) {
+                if !enabledAll.contains(depLower) && !enabledAllNorm.contains(depNorm) {
                     issues.append("Requires \(dep.modName)\(dep.version.isEmpty ? "" : " (\(dep.version))")")
-                } else if !enabledEarlier.contains(depLower) {
+                } else if !enabledEarlier.contains(depLower) && !enabledEarlierNorm.contains(depNorm) {
                     issues.append("Load order: move \(dep.modName) above this mod")
                 }
             }

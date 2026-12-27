@@ -296,8 +296,10 @@ final class CloudSyncManager: ObservableObject {
     }
 
     /// Uploads the exported SugarCube WebView state JSON to the linked iCloud Drive file or folder.
+    /// When `force == false` (background auto-sync), checks for a newer snapshot from another device first
+    /// to prevent silent overwrites.
     func pushSnapshot(payloadJSON: String, force: Bool = false) async -> Bool {
-        guard isConfigured, let resolved = resolveSyncTarget() else {
+        guard isConfigured else {
             lastStatusMessage = "Link an iCloud sync file or folder first"
             return false
         }
@@ -306,9 +308,6 @@ final class CloudSyncManager: ObservableObject {
             lastStatusMessage = "Skipped push: no local save data found yet"
             return false
         }
-
-        isSyncing = true
-        defer { isSyncing = false }
 
         let now = Date().timeIntervalSince1970
         let envelope = CloudSyncEnvelope(
@@ -325,8 +324,25 @@ final class CloudSyncManager: ObservableObject {
             return false
         }
 
+        guard let resolved = resolveSyncTarget() else {
+            lastStatusMessage = "Link an iCloud sync file or folder first"
+            return false
+        }
+
+        isSyncing = true
+        defer { isSyncing = false }
+
         let filename = snapshotFilename
-        let writeResult: Result<Int, Error> = await Task.detached(priority: .utility) {
+        let myDeviceId = deviceId
+        let lastPush = UserDefaults.standard.double(forKey: Keys.lastLocalPush)
+
+        enum PushOutcome {
+            case pushed(Int)
+            case remoteNewer(CloudRemoteSummary)
+            case failed(Error)
+        }
+
+        let writeResult: PushOutcome = await Task.detached(priority: .utility) {
             defer {
                 if resolved.needsStopAccess {
                     resolved.url.stopAccessingSecurityScopedResource()
@@ -334,6 +350,29 @@ final class CloudSyncManager: ObservableObject {
             }
             let snapshotURL = Self.snapshotURL(for: resolved.url, mode: resolved.mode, filename: filename)
             let coordinator = NSFileCoordinator()
+
+            // Conflict guard on automatic pushes: don't clobber a newer save from another device
+            if !force {
+                var readCoordErr: NSError?
+                var existingData: Data?
+                coordinator.coordinate(readingItemAt: snapshotURL, options: [], error: &readCoordErr) { url in
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        existingData = try? Data(contentsOf: url)
+                    }
+                }
+                if let existingData,
+                   let remoteEnv = try? JSONDecoder().decode(CloudSyncEnvelope.self, from: existingData),
+                   remoteEnv.deviceId != myDeviceId,
+                   remoteEnv.updatedAt > lastPush + 2 {
+                    return .remoteNewer(CloudRemoteSummary(
+                        deviceId: remoteEnv.deviceId,
+                        deviceName: remoteEnv.deviceName,
+                        updatedAt: Date(timeIntervalSince1970: remoteEnv.updatedAt),
+                        sizeBytes: existingData.count
+                    ))
+                }
+            }
+
             var coordError: NSError?
             var writeError: Error?
             coordinator.coordinate(writingItemAt: snapshotURL, options: .forReplacing, error: &coordError) { target in
@@ -343,13 +382,13 @@ final class CloudSyncManager: ObservableObject {
                     writeError = error
                 }
             }
-            if let coordError { return .failure(coordError) }
-            if let writeError { return .failure(writeError) }
-            return .success(encoded.count)
+            if let coordError { return .failed(coordError) }
+            if let writeError { return .failed(writeError) }
+            return .pushed(encoded.count)
         }.value
 
         switch writeResult {
-        case .success(let bytes):
+        case .pushed(let bytes):
             UserDefaults.standard.set(now, forKey: Keys.lastLocalPush)
             lastSyncedAt = Date(timeIntervalSince1970: now)
             remoteSummary = CloudRemoteSummary(
@@ -361,7 +400,12 @@ final class CloudSyncManager: ObservableObject {
             pendingRemoteUpdate = nil
             lastStatusMessage = "Synced to iCloud Drive (\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)))"
             return true
-        case .failure(let err):
+        case .remoteNewer(let summary):
+            remoteSummary = summary
+            pendingRemoteUpdate = summary
+            lastStatusMessage = "Skipped auto-push: newer save on \(summary.deviceName)"
+            return false
+        case .failed(let err):
             lastStatusMessage = "Push failed: \(err.localizedDescription)"
             return false
         }

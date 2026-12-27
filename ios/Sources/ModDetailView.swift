@@ -292,6 +292,36 @@ struct ModDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
+
+            let missingDeps = modStore.missingDependencies(for: mod)
+            ForEach(missingDeps, id: \.modName) { dep in
+                if let depItem = catalog.findCatalogMatch(forDependencyName: dep.modName) {
+                    Button {
+                        Task {
+                            let res = await catalog.installCatalogMod(depItem, into: modStore)
+                            switch res {
+                            case .success(let installedDep):
+                                modStore.promoteModToTop(installedDep.filename)
+                            case .failure(let err):
+                                alertMessage = err.localizedDescription
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if catalog.installingIds.contains(depItem.id) {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.down.circle.fill")
+                            }
+                            Text("Install Missing Dependency: \(depItem.name)")
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(catalog.installingIds.contains(depItem.id))
+                }
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)

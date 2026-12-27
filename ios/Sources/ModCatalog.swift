@@ -66,6 +66,25 @@ struct ModRichDetails {
     let fetchedAt: Date
 }
 
+struct AppUpdateInfo: Equatable {
+    let currentVersion: String
+    let latestVersion: String
+    let downloadURL: String
+    let releasePageURL: String
+}
+
+private struct AltStoreSourcePreview: Codable {
+    struct AppEntry: Codable {
+        struct VersionEntry: Codable {
+            let version: String
+            let downloadURL: String
+        }
+        let bundleIdentifier: String
+        let versions: [VersionEntry]
+    }
+    let apps: [AppEntry]
+}
+
 struct ModUpdateCandidate: Identifiable, Equatable {
     let filename: String
     let modName: String
@@ -83,6 +102,7 @@ struct ModUpdateCandidate: Identifiable, Equatable {
 @MainActor
 final class ModCatalogService: ObservableObject {
     static let defaultCatalogURL = "https://raw.githubusercontent.com/domainus/dol-ios/main/catalog/mods.json"
+    static let altStoreSourceURL = "https://raw.githubusercontent.com/domainus/dol-ios/main/altstore/source.json"
     private static let customCatalogKey = "dol.catalog.customURL"
     private static let userAgent = "OpenAI File Downloader, XaiImageApiFetch/1.0"
 
@@ -90,11 +110,13 @@ final class ModCatalogService: ObservableObject {
     @Published private(set) var isLoadingCatalog: Bool = false
     @Published private(set) var isCheckingUpdates: Bool = false
     @Published private(set) var availableUpdates: [ModUpdateCandidate] = []
+    @Published private(set) var availableAppUpdate: AppUpdateInfo?
     @Published private(set) var installingIds: Set<String> = []
     @Published private(set) var latestTagsByRepo: [String: String] = [:]
     @Published var catalogError: String?
     private var detailsCache: [String: ModRichDetails] = [:]
     private var hasFetchedRemote = false
+    private var hasCheckedAppUpdate = false
     @Published var customCatalogURL: String {
         didSet {
             UserDefaults.standard.set(customCatalogURL, forKey: Self.customCatalogKey)
@@ -108,6 +130,64 @@ final class ModCatalogService: ObservableObject {
     func fetchCatalogIfNeeded() async {
         guard !hasFetchedRemote, !isLoadingCatalog else { return }
         await fetchCatalog()
+    }
+
+    func checkAppUpdateIfNeeded() async {
+        guard !hasCheckedAppUpdate else { return }
+        hasCheckedAppUpdate = true
+        await checkAppUpdate()
+    }
+
+    func checkAppUpdate() async {
+        guard let url = URL(string: Self.altStoreSourceURL) else { return }
+        let currentBundle = Bundle.main.bundleIdentifier ?? "com.domainus.dol"
+        let currentVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.0.0"
+
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let source = try? JSONDecoder().decode(AltStoreSourcePreview.self, from: data),
+              let app = source.apps.first(where: { $0.bundleIdentifier == currentBundle }),
+              let latest = app.versions.first else {
+            return
+        }
+
+        if Self.isVersionNewer(latest.version, than: currentVersion) {
+            availableAppUpdate = AppUpdateInfo(
+                currentVersion: currentVersion,
+                latestVersion: latest.version,
+                downloadURL: latest.downloadURL,
+                releasePageURL: "https://github.com/domainus/dol-ios/releases"
+            )
+        } else {
+            availableAppUpdate = nil
+        }
+    }
+
+    private static func isVersionNewer(_ candidate: String, than current: String) -> Bool {
+        let a = candidate.split(separator: ".").map { Int($0) ?? 0 }
+        let b = current.split(separator: ".").map { Int($0) ?? 0 }
+        let n = max(a.count, b.count)
+        for i in 0..<n {
+            let av = i < a.count ? a[i] : 0
+            let bv = i < b.count ? b[i] : 0
+            if av != bv { return av > bv }
+        }
+        return false
+    }
+
+    /// Finds a catalog mod matching a `boot.json` dependency name (e.g. "Simple Frameworks", "BeautySelectorAddon").
+    func findCatalogMatch(forDependencyName depName: String) -> CatalogModItem? {
+        let norm = ModStore.normalizeModName(depName)
+        guard !norm.isEmpty else { return nil }
+        return items.first { item in
+            let idNorm = ModStore.normalizeModName(item.id)
+            let nameNorm = ModStore.normalizeModName(item.name)
+            let repoNorm = ModStore.normalizeModName(item.githubRepo?.split(separator: "/").last.map(String.init) ?? "")
+            return idNorm == norm || nameNorm == norm || repoNorm == norm
+                || nameNorm.contains(norm) || norm.contains(idNorm)
+        }
     }
 
     func fetchCatalog() async {

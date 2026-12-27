@@ -63,21 +63,37 @@ struct DoLApp: App {
                 case .active:
                     modStore.refresh()
                     server.verifyOrRestart()
+                    Task {
+                        await catalog.checkAppUpdateIfNeeded()
+                    }
                     if cloudSync.isConfigured && cloudSync.autoSyncEnabled {
                         Task {
                             await cloudSync.checkRemoteSnapshot()
-                            if cloudSync.syncModsEnabled {
+                            if cloudSync.syncModsEnabled && cloudSync.targetMode == .folder {
                                 await cloudSync.syncMods(with: modStore)
                             }
                         }
                     }
                 case .background:
                     if cloudSync.isConfigured && cloudSync.autoSyncEnabled {
+                        var bgTaskID: UIBackgroundTaskIdentifier = .invalid
+                        bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "DoLCloudSync") {
+                            if bgTaskID != .invalid {
+                                UIApplication.shared.endBackgroundTask(bgTaskID)
+                                bgTaskID = .invalid
+                            }
+                        }
                         Task {
+                            defer {
+                                if bgTaskID != .invalid {
+                                    UIApplication.shared.endBackgroundTask(bgTaskID)
+                                    bgTaskID = .invalid
+                                }
+                            }
                             if let payload = try? await webBridge.exportCloudState() {
                                 _ = await cloudSync.pushSnapshot(payloadJSON: payload, force: false)
                             }
-                            if cloudSync.syncModsEnabled {
+                            if cloudSync.syncModsEnabled && cloudSync.targetMode == .folder {
                                 await cloudSync.syncMods(with: modStore)
                             }
                         }

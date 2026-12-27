@@ -163,6 +163,34 @@ struct ControlSheetView: View {
 
     private var modsTab: some View {
         List {
+            if let appUpdate = catalog.availableAppUpdate {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Label("App Update Available", systemImage: "arrow.down.app.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.tint)
+                            Spacer()
+                            Text("v\(appUpdate.latestVersion)")
+                                .font(.caption.monospaced().weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.18), in: Capsule())
+                        }
+                        Text("Installed: v\(appUpdate.currentVersion). Refresh your AltStore/SideStore source or download the latest IPA from GitHub Releases.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let relURL = URL(string: appUpdate.releasePageURL) {
+                            Link(destination: relURL) {
+                                Label("Open GitHub Releases", systemImage: "safari")
+                                    .font(.caption.weight(.semibold))
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
             if modStore.pendingReload {
                 Section {
                     Button {
@@ -419,6 +447,36 @@ struct ControlSheetView: View {
                                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                                     .font(.caption2)
                                     .foregroundStyle(.orange)
+                            }
+
+                            let missingDeps = modStore.missingDependencies(for: mod)
+                            ForEach(missingDeps, id: \.modName) { dep in
+                                if let depItem = catalog.findCatalogMatch(forDependencyName: dep.modName) {
+                                    Button {
+                                        Task {
+                                            let res = await catalog.installCatalogMod(depItem, into: modStore)
+                                            switch res {
+                                            case .success(let installedDep):
+                                                modStore.promoteModToTop(installedDep.filename)
+                                            case .failure(let err):
+                                                importError = err.localizedDescription
+                                            }
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            if catalog.installingIds.contains(depItem.id) {
+                                                ProgressView().controlSize(.mini)
+                                            } else {
+                                                Image(systemName: "arrow.down.circle.fill")
+                                            }
+                                            Text("Install Missing Dependency: \(depItem.name)")
+                                        }
+                                        .font(.caption2.weight(.semibold))
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.mini)
+                                    .disabled(catalog.installingIds.contains(depItem.id))
+                                }
                             }
                         }
                         .padding(.vertical, 2)
