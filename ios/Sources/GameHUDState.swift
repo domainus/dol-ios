@@ -150,6 +150,7 @@ final class GameHUDState: ObservableObject {
     private var lastPortraitHash: Int = 0
     private var lastWeatherHash: Int = 0
     private var lastBannerHash: Int = 0
+    private var imageDecodeGen: Int = 0
     private var lastWornBySlot: [String: WornClothingItem] = [:]
     private var lastTraitsSet: Set<String> = []
     private var changeBadgeClearTask: Task<Void, Never>?
@@ -201,49 +202,77 @@ final class GameHUDState: ObservableObject {
         }
         let wasInCombat = inCombat
         let newInCombat = payload.inCombat ?? !(payload.combatEffects ?? []).isEmpty
+        let newIsStart = payload.isStartScreen ?? false
+        let newLocation = payload.location.isEmpty ? payload.passageTitle : payload.location
+        let newTemp = payload.temperatureText ?? ""
+        let newDayState = payload.dayState ?? ""
+        let newOutside = payload.isOutside ?? false
+        let newBodyTempText = payload.bodyTempText ?? ""
+        let newBodyTempLevel = payload.bodyTempLevel ?? "normal"
+        let newCombatFx = payload.combatEffects ?? []
+        let newStatusLines = payload.statusLines ?? []
+        let newTip = payload.tipText ?? ""
+        let newSpray = payload.sprayCount ?? 0
+        let newSprayMax = payload.sprayMax ?? 0
+        let newCondoms = payload.condomCount ?? 0
+        let newCanBack = payload.canGoBack ?? false
+        let newCanForward = payload.canGoForward ?? false
+        let newHasQS = payload.hasQuickSave ?? false
+        let newQSLabel = payload.quickSaveLabel ?? ""
+        let newErrCount = payload.errorCount ?? 0
+        let newCoreButtons = payload.buttons.filter { !$0.isMod }
+        let newModButtons = payload.buttons.filter { $0.isMod }
 
-        isInGame = payload.isInGame
-        isStartScreen = payload.isStartScreen ?? false
-        passageTitle = payload.passageTitle
-        location = payload.location.isEmpty ? payload.passageTitle : payload.location
-        timeText = payload.timeText
-        dateText = payload.dateText
-        weather = payload.weather
-        temperatureText = payload.temperatureText ?? ""
-        dayState = payload.dayState ?? ""
-        moonState = payload.moonState
-        isOutside = payload.isOutside ?? false
-        inCombat = newInCombat
-        bodyTempText = payload.bodyTempText ?? ""
-        bodyTempLevel = payload.bodyTempLevel ?? "normal"
-        combatEffects = payload.combatEffects ?? []
-        statusLines = payload.statusLines ?? []
-        tipText = payload.tipText ?? ""
-        sprayCount = payload.sprayCount ?? 0
-        sprayMax = payload.sprayMax ?? 0
-        condomCount = payload.condomCount ?? 0
-        canGoBack = payload.canGoBack ?? false
-        canGoForward = payload.canGoForward ?? false
-        hasQuickSave = payload.hasQuickSave ?? false
-        quickSaveLabel = payload.quickSaveLabel ?? ""
-        errorCount = payload.errorCount ?? 0
-        moneyPence = payload.moneyPence
-        hasActiveOverlay = payload.hasActiveOverlay
-        stats = payload.stats
-        coreButtons = payload.buttons.filter { !$0.isMod }
-        modButtons = payload.buttons.filter { $0.isMod }
+        // Only mutate @Published properties when values actually changed to prevent redundant SwiftUI redraws
+        if isInGame != payload.isInGame { isInGame = payload.isInGame }
+        if isStartScreen != newIsStart { isStartScreen = newIsStart }
+        if passageTitle != payload.passageTitle { passageTitle = payload.passageTitle }
+        if location != newLocation { location = newLocation }
+        if timeText != payload.timeText { timeText = payload.timeText }
+        if dateText != payload.dateText { dateText = payload.dateText }
+        if weather != payload.weather { weather = payload.weather }
+        if temperatureText != newTemp { temperatureText = newTemp }
+        if dayState != newDayState { dayState = newDayState }
+        if moonState != payload.moonState { moonState = payload.moonState }
+        if isOutside != newOutside { isOutside = newOutside }
+        if inCombat != newInCombat { inCombat = newInCombat }
+        if bodyTempText != newBodyTempText { bodyTempText = newBodyTempText }
+        if bodyTempLevel != newBodyTempLevel { bodyTempLevel = newBodyTempLevel }
+        if combatEffects != newCombatFx { combatEffects = newCombatFx }
+        if statusLines != newStatusLines { statusLines = newStatusLines }
+        if tipText != newTip { tipText = newTip }
+        if sprayCount != newSpray { sprayCount = newSpray }
+        if sprayMax != newSprayMax { sprayMax = newSprayMax }
+        if condomCount != newCondoms { condomCount = newCondoms }
+        if canGoBack != newCanBack { canGoBack = newCanBack }
+        if canGoForward != newCanForward { canGoForward = newCanForward }
+        if hasQuickSave != newHasQS { hasQuickSave = newHasQS }
+        if quickSaveLabel != newQSLabel { quickSaveLabel = newQSLabel }
+        if errorCount != newErrCount { errorCount = newErrCount }
+        if moneyPence != payload.moneyPence { moneyPence = payload.moneyPence }
+        if hasActiveOverlay != payload.hasActiveOverlay { hasActiveOverlay = payload.hasActiveOverlay }
+        if stats != payload.stats { stats = payload.stats }
+        if coreButtons != newCoreButtons { coreButtons = newCoreButtons }
+        if modButtons != newModButtons { modButtons = newModButtons }
 
         var portraitUpdated = false
+        let currentGen = imageDecodeGen
         if let dataURL = payload.portraitDataURL, !dataURL.isEmpty {
             let h = dataURL.hashValue
             if h != lastPortraitHash {
                 let hadPrevious = (lastPortraitHash != 0)
                 lastPortraitHash = h
-                if let img = decodeDataURL(dataURL) {
-                    portraitImage = img
-                    if hadPrevious {
-                        portraitRevision += 1
-                        portraitUpdated = true
+                if hadPrevious {
+                    portraitUpdated = true
+                }
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    guard let img = Self.decodeDataURLOffMain(dataURL) else { return }
+                    await MainActor.run {
+                        guard let self, self.imageDecodeGen == currentGen, self.lastPortraitHash == h else { return }
+                        self.portraitImage = img
+                        if hadPrevious {
+                            self.portraitRevision += 1
+                        }
                     }
                 }
             }
@@ -252,8 +281,12 @@ final class GameHUDState: ObservableObject {
             let h = wURL.hashValue
             if h != lastWeatherHash {
                 lastWeatherHash = h
-                if let img = decodeDataURL(wURL) {
-                    weatherImage = img
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    guard let img = Self.decodeDataURLOffMain(wURL) else { return }
+                    await MainActor.run {
+                        guard let self, self.imageDecodeGen == currentGen, self.lastWeatherHash == h else { return }
+                        self.weatherImage = img
+                    }
                 }
             }
         }
@@ -261,8 +294,12 @@ final class GameHUDState: ObservableObject {
             let h = bURL.hashValue
             if h != lastBannerHash {
                 lastBannerHash = h
-                if let img = decodeDataURL(bURL) {
-                    bannerImage = img
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    guard let img = Self.decodeDataURLOffMain(bURL) else { return }
+                    await MainActor.run {
+                        guard let self, self.imageDecodeGen == currentGen, self.lastBannerHash == h else { return }
+                        self.bannerImage = img
+                    }
                 }
             }
         }
@@ -277,8 +314,8 @@ final class GameHUDState: ObservableObject {
             }
         }
 
-        wornItems = newWorn
-        characterTraits = newTraits
+        if wornItems != newWorn { wornItems = newWorn }
+        if characterTraits != newTraits { characterTraits = newTraits }
         lastWornBySlot = Dictionary(uniqueKeysWithValues: newWorn.map { ($0.slot, $0) })
         lastTraitsSet = Set(newTraits)
 
@@ -305,14 +342,19 @@ final class GameHUDState: ObservableObject {
         }
     }
 
-    /// Fast path for live animated sprite frames (~5.5 fps while portrait is visible) without full HUD re-decode.
+    /// Fast path for live animated sprite frames (~3.3 fps while portrait is visible) decoded off the main thread.
     func updateAnimatedPortraitFrame(_ dataURL: String) {
         guard !dataURL.isEmpty else { return }
         let h = dataURL.hashValue
         guard h != lastPortraitHash else { return }
         lastPortraitHash = h
-        if let img = decodeDataURL(dataURL) {
-            portraitImage = img
+        let currentGen = imageDecodeGen
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let img = Self.decodeDataURLOffMain(dataURL) else { return }
+            await MainActor.run {
+                guard let self, self.imageDecodeGen == currentGen, self.lastPortraitHash == h else { return }
+                self.portraitImage = img
+            }
         }
     }
 
@@ -360,7 +402,7 @@ final class GameHUDState: ObservableObject {
         }
     }
 
-    private func decodeDataURL(_ dataURL: String) -> UIImage? {
+    nonisolated private static func decodeDataURLOffMain(_ dataURL: String) -> UIImage? {
         guard let comma = dataURL.firstIndex(of: ",") else { return nil }
         let b64 = String(dataURL[dataURL.index(after: comma)...])
         guard let imgData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else { return nil }
@@ -406,6 +448,7 @@ final class GameHUDState: ObservableObject {
         lastPortraitHash = 0
         lastWeatherHash = 0
         lastBannerHash = 0
+        imageDecodeGen += 1
         lastWornBySlot = [:]
         lastTraitsSet = []
         changeBadgeClearTask?.cancel()

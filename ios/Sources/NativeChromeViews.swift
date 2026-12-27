@@ -605,14 +605,14 @@ struct NativeIPhoneTopBar: View {
         LiquidGlassGroup(spacing: 10) {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    // Main Floating Liquid Glass Status Pill
-                    HStack(spacing: 8) {
-                        Button {
-                            onRestoreChrome()
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
-                                isExpanded.toggle()
-                            }
-                        } label: {
+                    // Main Floating Liquid Glass Status Pill (entire pill is a single hit target)
+                    Button {
+                        onRestoreChrome()
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
                             HStack(spacing: 6) {
                                 if showMiniPortrait, let portrait = hud.portraitImage {
                                     ZStack {
@@ -658,45 +658,37 @@ struct NativeIPhoneTopBar: View {
                                         .lineLimit(1)
                                 }
                             }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
 
-                        Spacer(minLength: 4)
+                            Spacer(minLength: 4)
 
-                        // Mini severity dots for Stress / Pain / Fatigue / Control
-                        HStack(spacing: 4) {
-                            ForEach(hud.stats.prefix(4)) { stat in
-                                Circle()
-                                    .fill(stat.tintColor)
-                                    .frame(width: 6, height: 6)
-                                    .opacity(stat.fraction > 0.15 || stat.invertSeverity ? 1.0 : 0.3)
+                            // Mini severity dots for Stress / Pain / Fatigue / Control
+                            HStack(spacing: 4) {
+                                ForEach(hud.stats.prefix(4)) { stat in
+                                    Circle()
+                                        .fill(stat.tintColor)
+                                        .frame(width: 6, height: 6)
+                                        .opacity(stat.fraction > 0.15 || stat.invertSeverity ? 1.0 : 0.3)
+                                }
                             }
-                        }
 
-                        Text(hud.formattedMoney)
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.green)
-                            .lineLimit(1)
-                            .layoutPriority(1)
+                            Text(hud.formattedMoney)
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.green)
+                                .lineLimit(1)
+                                .layoutPriority(1)
 
-                        Button {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
-                                isExpanded.toggle()
-                            }
-                        } label: {
                             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 20, height: 20)
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, isCompactHeight ? 6 : 9)
+                        .contentShape(Capsule())
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, isCompactHeight ? 6 : 9)
+                    .buttonStyle(.plain)
                     .liquidGlassCapsule(interactive: true)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    .accessibilityElement(children: .combine)
                     .accessibilityLabel("\(hud.timeText), \(hud.location), \(hud.formattedMoney)\(hud.weatherSummary.isEmpty ? "" : ", \(hud.weatherSummary)")")
                     .accessibilityHint(isExpanded ? "Double-tap to collapse status drawer" : "Double-tap to expand character and stats")
 
@@ -951,6 +943,7 @@ struct NativeIPhoneBottomBar: View {
     let isChromeDimmed: Bool
     let onRestoreChrome: () -> Void
     let onClickDOMButton: (MirroredDOMButton) -> Void
+    let onOpenOverlay: (String) -> Void
     let onOpenManager: () -> Void
     let onSwitchToClassic: () -> Void
     let onHistoryBack: () -> Void
@@ -1065,7 +1058,10 @@ struct NativeIPhoneBottomBar: View {
                 .liquidGlassCapsule(interactive: true)
 
                 // Detached Trailing Liquid Glass Manager Orb (iOS 26/27 floating action orb)
-                Button(action: onOpenManager) {
+                Button {
+                    onRestoreChrome()
+                    onOpenManager()
+                } label: {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: modStore.pendingReload ? "arrow.clockwise" : "slider.horizontal.3")
                             .font(.system(size: isCompactHeight ? 16 : 18, weight: .semibold))
@@ -1078,6 +1074,7 @@ struct NativeIPhoneBottomBar: View {
                         }
                     }
                     .foregroundStyle(modStore.pendingReload ? Color.accentColor : .primary)
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .liquidGlassCircle(interactive: true, tint: modStore.pendingReload ? .accentColor : nil)
@@ -1089,9 +1086,6 @@ struct NativeIPhoneBottomBar: View {
             .opacity((isChromeDimmed && !hud.hasActiveOverlay) ? 0.30 : 1.0)
             .scaleEffect((isChromeDimmed && !hud.hasActiveOverlay) ? 0.96 : 1.0, anchor: .bottom)
             .animation(.easeInOut(duration: 0.24), value: isChromeDimmed)
-            .simultaneousGesture(TapGesture().onEnded {
-                if isChromeDimmed { onRestoreChrome() }
-            })
         }
     }
 
@@ -1100,8 +1094,11 @@ struct NativeIPhoneBottomBar: View {
         let matched = hud.button(matchingKey: key)
         let active = matched?.isActive == true
         Button {
+            onRestoreChrome()
             if let matched {
                 onClickDOMButton(matched)
+            } else {
+                onOpenOverlay(key)
             }
         } label: {
             VStack(spacing: 2) {
@@ -1115,11 +1112,10 @@ struct NativeIPhoneBottomBar: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
             .background(active ? Color.accentColor.opacity(0.22) : Color.clear, in: Capsule())
-            .foregroundStyle(active ? Color.accentColor : (matched != nil ? .primary : .secondary.opacity(0.45)))
+            .foregroundStyle(active ? Color.accentColor : .primary)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(matched == nil)
         .accessibilityLabel(matched?.label ?? fallbackLabel)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
@@ -1232,12 +1228,12 @@ struct FloatingCharacterPiPView: View {
     private let cardWidth: CGFloat = 104
     private let cardHeight: CGFloat = 132
 
-    private var restingCenter: CGPoint {
-        let marginX: CGFloat = 12 + cardWidth / 2
-        let topY: CGFloat = 68 + cardHeight / 2
-        let bottomY: CGFloat = max(topY, containerSize.height - 88 - cardHeight / 2)
+    private var restingTopLeft: CGPoint {
+        let marginX: CGFloat = 12
+        let topY: CGFloat = 68
+        let bottomY: CGFloat = max(topY, containerSize.height - 88 - cardHeight)
         let leftX: CGFloat = marginX
-        let rightX: CGFloat = max(leftX, containerSize.width - marginX)
+        let rightX: CGFloat = max(leftX, containerSize.width - marginX - cardWidth)
 
         switch cornerIndex {
         case 0: return CGPoint(x: leftX, y: topY)
@@ -1252,7 +1248,7 @@ struct FloatingCharacterPiPView: View {
     }
 
     var body: some View {
-        let base = restingCenter
+        let base = restingTopLeft
         if isTucked {
             Button {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
@@ -1263,14 +1259,19 @@ struct FloatingCharacterPiPView: View {
                     .font(.caption.bold())
                     .frame(width: 26, height: 48)
                     .liquidGlassCard(cornerRadius: 12, interactive: true)
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
-            .position(
-                x: isLeftSide ? 16 : max(16, containerSize.width - 16),
-                y: base.y
+            .offset(
+                x: isLeftSide ? 4 : max(4, containerSize.width - 30),
+                y: base.y + (cardHeight - 48) / 2
             )
             .accessibilityLabel("Show floating character preview")
         } else {
+            let maxX = max(0, containerSize.width - cardWidth)
+            let maxY = max(64, containerSize.height - 84 - cardHeight)
+            let clampedX = min(max(0, base.x + dragOffset.width), maxX)
+            let clampedY = min(max(64, base.y + dragOffset.height), maxY)
             VStack(spacing: 4) {
                 Button(action: onInspectPortrait) {
                     HStack(spacing: 0) {
@@ -1334,18 +1335,16 @@ struct FloatingCharacterPiPView: View {
                         .transition(.opacity)
                 }
             }
-            .position(
-                x: min(max(cardWidth / 2, base.x + dragOffset.width), max(cardWidth / 2, containerSize.width - cardWidth / 2)),
-                y: min(max(64 + cardHeight / 2, base.y + dragOffset.height), max(64 + cardHeight / 2, containerSize.height - 84 - cardHeight / 2))
-            )
+            .frame(width: cardWidth)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .gesture(
                 DragGesture(minimumDistance: 8)
                     .onChanged { value in
                         dragOffset = value.translation
                     }
                     .onEnded { value in
-                        let endX = base.x + value.translation.width
-                        let endY = base.y + value.translation.height
+                        let endCenterX = base.x + cardWidth / 2 + value.translation.width
+                        let endCenterY = base.y + cardHeight / 2 + value.translation.height
                         let flickOutLeft = value.predictedEndTranslation.width < -120 && isLeftSide
                         let flickOutRight = value.predictedEndTranslation.width > 120 && !isLeftSide
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
@@ -1353,8 +1352,8 @@ struct FloatingCharacterPiPView: View {
                             if flickOutLeft || flickOutRight {
                                 isTucked = true
                             } else {
-                                let isTop = endY < containerSize.height * 0.5
-                                let isLeft = endX < containerSize.width * 0.5
+                                let isTop = endCenterY < containerSize.height * 0.5
+                                let isLeft = endCenterX < containerSize.width * 0.5
                                 if isTop && isLeft { cornerIndex = 0 }
                                 else if isTop && !isLeft { cornerIndex = 1 }
                                 else if !isTop && isLeft { cornerIndex = 2 }
@@ -1363,6 +1362,7 @@ struct FloatingCharacterPiPView: View {
                         }
                     }
             )
+            .offset(x: clampedX, y: clampedY)
         }
     }
 }

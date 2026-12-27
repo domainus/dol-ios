@@ -78,10 +78,23 @@ final class WebViewBridge: ObservableObject {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    func clickMirroredButton(id: String) {
+    func clickMirroredButton(_ button: MirroredDOMButton) {
         guard let webView else { return }
-        let escaped = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        webView.evaluateJavaScript("window.__dolClickMirroredButton && window.__dolClickMirroredButton(\"\(escaped)\");", completionHandler: nil)
+        let escId = Self.jsEscape(button.id)
+        let escKey = Self.jsEscape(button.normalizedKey)
+        let escLabel = Self.jsEscape(button.label)
+        webView.evaluateJavaScript(
+            "window.__dolClickMirroredButton && window.__dolClickMirroredButton(\"\(escId)\", \"\(escKey)\", \"\(escLabel)\");",
+            completionHandler: nil
+        )
+    }
+
+    private static func jsEscape(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "")
     }
 
     func closeActiveOverlay() {
@@ -364,7 +377,9 @@ struct WebViewContainer: UIViewRepresentable {
         webView.backgroundColor = bg
         webView.scrollView.backgroundColor = bg
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.scrollView.bounces = false
+        webView.scrollView.bounces = true
+        webView.scrollView.alwaysBounceVertical = true
+        webView.scrollView.alwaysBounceHorizontal = false
 
         #if DEBUG
         if #available(iOS 16.4, *) {
@@ -380,9 +395,25 @@ struct WebViewContainer: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         bridge.webView = webView
-        let bg = UIColor(appleThemeEnabled ? themeAppearance.backdropColor : AppleThemeAppearance.dark.backdropColor)
-        webView.backgroundColor = bg
-        webView.scrollView.backgroundColor = bg
+        let newConfig = Coordinator.AppliedWebConfig(
+            effectiveScale: effectiveScale,
+            iPadReadingLayout: iPadReadingLayout,
+            twoFingerSidebarGesture: twoFingerSidebarGesture,
+            numberKeyChoices: numberKeyChoices,
+            appleThemeEnabled: appleThemeEnabled,
+            themeAppearance: themeAppearance,
+            readingFont: readingFont,
+            nativeUIEnabled: nativeUIEnabled,
+            tapHapticsEnabled: tapHapticsEnabled,
+            passageTransitionsEnabled: passageTransitionsEnabled
+        )
+        let themeChanged = context.coordinator.lastAppliedConfig?.appleThemeEnabled != appleThemeEnabled
+            || context.coordinator.lastAppliedConfig?.themeAppearance != themeAppearance
+        if themeChanged {
+            let bg = UIColor(appleThemeEnabled ? themeAppearance.backdropColor : AppleThemeAppearance.dark.backdropColor)
+            webView.backgroundColor = bg
+            webView.scrollView.backgroundColor = bg
+        }
         context.coordinator.effectiveScale = effectiveScale
         context.coordinator.iPadReadingLayout = iPadReadingLayout
         context.coordinator.twoFingerSidebarGesture = twoFingerSidebarGesture
@@ -396,9 +427,11 @@ struct WebViewContainer: UIViewRepresentable {
 
         if context.coordinator.lastReloadToken != reloadToken {
             context.coordinator.lastReloadToken = reloadToken
+            context.coordinator.lastAppliedConfig = nil
             hudState.reset()
             webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
-        } else {
+        } else if context.coordinator.lastAppliedConfig != newConfig {
+            context.coordinator.lastAppliedConfig = newConfig
             bridge.applyResponsiveLayout(
                 scale: effectiveScale,
                 iPadReadingLayout: iPadReadingLayout,
@@ -415,6 +448,19 @@ struct WebViewContainer: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
+        struct AppliedWebConfig: Equatable {
+            let effectiveScale: Double
+            let iPadReadingLayout: Bool
+            let twoFingerSidebarGesture: Bool
+            let numberKeyChoices: Bool
+            let appleThemeEnabled: Bool
+            let themeAppearance: AppleThemeAppearance
+            let readingFont: AppleReadingFont
+            let nativeUIEnabled: Bool
+            let tapHapticsEnabled: Bool
+            let passageTransitionsEnabled: Bool
+        }
+
         let modStore: ModStore
         let logStore: ConsoleLogStore
         let hudState: GameHUDState
@@ -432,6 +478,7 @@ struct WebViewContainer: UIViewRepresentable {
         let onSavedFile: (URL) -> Void
         let onScrollChromeDimmed: (Bool) -> Void
         var lastReloadToken: UUID = UUID()
+        var lastAppliedConfig: AppliedWebConfig?
         private var pendingDownloadDestination: URL?
         private var provisionalRetryCount = 0
 
@@ -577,16 +624,29 @@ struct WebViewContainer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             provisionalRetryCount = 0
-            let scale = effectiveScale
-            let reading = iPadReadingLayout
-            let swipe = twoFingerSidebarGesture
-            let numKeys = numberKeyChoices
-            let themeOn = appleThemeEnabled
-            let appearance = themeAppearance
-            let font = readingFont
-            let nativeUI = nativeUIEnabled
-            let haptics = tapHapticsEnabled
-            let transitions = passageTransitionsEnabled
+            let config = AppliedWebConfig(
+                effectiveScale: effectiveScale,
+                iPadReadingLayout: iPadReadingLayout,
+                twoFingerSidebarGesture: twoFingerSidebarGesture,
+                numberKeyChoices: numberKeyChoices,
+                appleThemeEnabled: appleThemeEnabled,
+                themeAppearance: themeAppearance,
+                readingFont: readingFont,
+                nativeUIEnabled: nativeUIEnabled,
+                tapHapticsEnabled: tapHapticsEnabled,
+                passageTransitionsEnabled: passageTransitionsEnabled
+            )
+            lastAppliedConfig = config
+            let scale = config.effectiveScale
+            let reading = config.iPadReadingLayout
+            let swipe = config.twoFingerSidebarGesture
+            let numKeys = config.numberKeyChoices
+            let themeOn = config.appleThemeEnabled
+            let appearance = config.themeAppearance
+            let font = config.readingFont
+            let nativeUI = config.nativeUIEnabled
+            let haptics = config.tapHapticsEnabled
+            let transitions = config.passageTransitionsEnabled
             Task { @MainActor in
                 self.bridge.applyResponsiveLayout(
                     scale: scale,
@@ -777,12 +837,15 @@ struct WebViewContainer: UIViewRepresentable {
         meta.content = 'width=device-width, initial-scale=1, maximum-scale=3, viewport-fit=cover';
       }
 
+      var lastResponsiveCSS = '';
       window.__dolApplyResponsiveLayout = function(scale, iPadReadingLayout) {
         ensureViewportMeta();
         var root = document.documentElement;
         if (!root) return;
         var pct = Math.round((scale || 1.0) * 100);
-        root.style.setProperty('--dol-ios-font-pct', pct + '%');
+        if (root.style.getPropertyValue('--dol-ios-font-pct') !== pct + '%') {
+          root.style.setProperty('--dol-ios-font-pct', pct + '%');
+        }
         root.classList.toggle('dol-ios-ipad-reading', !!iPadReadingLayout);
 
         var styleId = 'dol-ios-responsive-style';
@@ -792,7 +855,7 @@ struct WebViewContainer: UIViewRepresentable {
           style.id = styleId;
           (document.head || document.documentElement).appendChild(style);
         }
-        style.textContent = [
+        var cssText = [
           ':root { -webkit-text-size-adjust: 100%; }',
           'html { font-size: var(--dol-ios-font-pct, 100%); box-sizing: border-box; touch-action: manipulation; }',
           '*, *::before, *::after { box-sizing: inherit; }',
@@ -807,16 +870,36 @@ struct WebViewContainer: UIViewRepresentable {
           '  touch-action: manipulation;',
           '}',
           'input, select, textarea { font-size: max(16px, 1em) !important; }',
-          'html.dol-ios-start-bar-active #story { padding-bottom: 92px !important; }',
+          'html.dol-ios-start-bar-active #story { padding-bottom: 120px !important; }',
           'html.dol-ios-start-bar-active .customOverlay, html.dol-ios-start-bar-active #customOverlay {',
-          '  bottom: 74px !important;',
-          '  max-height: calc(100% - 84px) !important;',
+          '  top: 10px !important;',
+          '  bottom: 80px !important;',
+          '  max-height: calc(100% - 90px) !important;',
+          '  display: flex !important;',
+          '  flex-direction: column !important;',
           '}',
-          '#passages, #customOverlayContent {',
+          '#passages {',
           '  max-width: 100% !important;',
           '  overflow-x: auto;',
           '  overflow-wrap: break-word;',
           '  word-wrap: break-word;',
+          '  -webkit-overflow-scrolling: touch;',
+          '}',
+          '#customOverlayContent {',
+          '  max-width: 100% !important;',
+          '  flex: 1 1 auto !important;',
+          '  min-height: 0 !important;',
+          '  overflow-y: auto !important;',
+          '  overflow-x: auto;',
+          '  overflow-wrap: break-word;',
+          '  word-wrap: break-word;',
+          '  padding-bottom: 56px !important;',
+          '  -webkit-overflow-scrolling: touch;',
+          '}',
+          '#ui-dialog-body {',
+          '  max-height: calc(100vh - 140px) !important;',
+          '  overflow-y: auto !important;',
+          '  padding-bottom: 24px !important;',
           '  -webkit-overflow-scrolling: touch;',
           '}',
           '#passages img, #customOverlayContent img {',
@@ -846,7 +929,9 @@ struct WebViewContainer: UIViewRepresentable {
           '    max-width: 84vw !important;',
           '  }',
           '  html:not(.dol-ios-native-hud-active) #ui-bar-body {',
-          '    padding-bottom: 48px !important;',
+          '    overflow-y: auto !important;',
+          '    -webkit-overflow-scrolling: touch;',
+          '    padding-bottom: 96px !important;',
           '  }',
           '  html:not(.dol-ios-native-hud-active) #stats {',
           '    height: auto !important;',
@@ -861,7 +946,7 @@ struct WebViewContainer: UIViewRepresentable {
           '  }',
           '  html:not(.dol-ios-native-hud-active) #ui-bar.stowed ~ #story {',
           '    margin: 0 !important;',
-          '    padding: 12px 12px 24px 44px !important;',
+          '    padding: 12px 12px 72px 44px !important;',
           '    max-width: 100% !important;',
           '  }',
           '  html:not(.dol-ios-native-hud-active) .customOverlayContainer {',
@@ -876,6 +961,8 @@ struct WebViewContainer: UIViewRepresentable {
           '    bottom: 8px !important;',
           '    width: auto !important;',
           '    max-width: calc(100vw - 16px) !important;',
+          '    display: flex !important;',
+          '    flex-direction: column !important;',
           '    overflow-y: auto !important;',
           '    overflow-x: auto !important;',
           '  }',
@@ -890,6 +977,10 @@ struct WebViewContainer: UIViewRepresentable {
           '  }',
           '}'
         ].join('\\n');
+        if (lastResponsiveCSS !== cssText || style.textContent !== cssText) {
+          lastResponsiveCSS = cssText;
+          style.textContent = cssText;
+        }
       };
 
       if (document.readyState === 'loading') {
@@ -1268,9 +1359,11 @@ struct WebViewContainer: UIViewRepresentable {
       };
 
       // --- Layer 1: Apple HIG Native Theme CSS + Smooth Passage Transitions ---
+      var lastAppleThemeCSS = '';
       window.__dolApplyAppleTheme = function(enabled, appearance, font, nativeUI, passageTransitions) {
         var root = document.documentElement;
         if (!root) return;
+        var prevNative = !!window.__dolNativeUIRequested;
         window.__dolNativeUIRequested = !!nativeUI;
         root.classList.toggle('dol-ios-apple-theme', !!enabled);
         root.classList.toggle('dol-ios-passage-transitions', passageTransitions !== false);
@@ -1288,7 +1381,7 @@ struct WebViewContainer: UIViewRepresentable {
           style.id = styleId;
           (document.head || document.documentElement).appendChild(style);
         }
-        style.textContent = [
+        var cssText = [
           'html.dol-ios-apple-theme {',
           '  --dol-bg: #16171d;',
           '  --dol-surface: #22242e;',
@@ -1399,31 +1492,11 @@ struct WebViewContainer: UIViewRepresentable {
           '}',
           'html.dol-ios-native-hud-active #story {',
           '  margin: 0 !important;',
-          '  padding: 16px 14px 36px 14px !important;',
+          '  padding: 16px 14px 96px 14px !important;',
           '  width: 100% !important;',
           '  max-width: 100% !important;',
           '}',
-          '@media (max-width: 739px) {',
-          '  html.dol-ios-native-hud-active #story {',
-          '    padding: 58px 14px 92px 14px !important;',
-          '  }',
-          '  html.dol-ios-native-hud-active .customOverlay, html.dol-ios-native-hud-active #customOverlay {',
-          '    top: 54px !important;',
-          '    bottom: 74px !important;',
-          '    max-height: calc(100% - 128px) !important;',
-          '  }',
-          '}',
-          '@media (max-height: 500px) {',
-          '  html.dol-ios-native-hud-active #story {',
-          '    padding: 46px 14px 72px 14px !important;',
-          '  }',
-          '  html.dol-ios-native-hud-active .customOverlay, html.dol-ios-native-hud-active #customOverlay {',
-          '    top: 44px !important;',
-          '    bottom: 60px !important;',
-          '    max-height: calc(100% - 104px) !important;',
-          '  }',
-          '}',
-          /* Fix DoL .customOverlayContainer hardcoded calc(100% - 17.6em) width that clipped overlays when #ui-bar is hidden */
+          /* Base full-viewport overlay container (must come BEFORE iPhone @media inset overrides!) */
           'html.dol-ios-native-hud-active .customOverlayContainer, html.dol-ios-native-hud-active #customOverlayContainer {',
           '  position: fixed !important;',
           '  left: 0 !important;',
@@ -1436,17 +1509,39 @@ struct WebViewContainer: UIViewRepresentable {
           '}',
           'html.dol-ios-native-hud-active .customOverlay, html.dol-ios-native-hud-active #customOverlay {',
           '  position: absolute !important;',
-          '  top: 6px !important;',
-          '  right: 6px !important;',
-          '  bottom: 6px !important;',
-          '  left: 6px !important;',
+          '  top: 8px !important;',
+          '  right: 8px !important;',
+          '  bottom: 8px !important;',
+          '  left: 8px !important;',
           '  width: auto !important;',
           '  height: auto !important;',
-          '  max-width: calc(100% - 12px) !important;',
-          '  max-height: calc(100% - 12px) !important;',
+          '  max-width: calc(100% - 16px) !important;',
+          '  max-height: calc(100% - 16px) !important;',
+          '  display: flex !important;',
+          '  flex-direction: column !important;',
           '  overflow-y: auto !important;',
           '  overflow-x: auto !important;',
           '  -webkit-overflow-scrolling: touch;',
+          '}',
+          '@media (max-width: 739px) {',
+          '  html.dol-ios-native-hud-active #story {',
+          '    padding: 64px 14px 132px 14px !important;',
+          '  }',
+          '  html.dol-ios-native-hud-active .customOverlay, html.dol-ios-native-hud-active #customOverlay {',
+          '    top: 58px !important;',
+          '    bottom: 78px !important;',
+          '    max-height: calc(100% - 136px) !important;',
+          '  }',
+          '}',
+          '@media (max-height: 500px) {',
+          '  html.dol-ios-native-hud-active #story {',
+          '    padding: 48px 14px 96px 14px !important;',
+          '  }',
+          '  html.dol-ios-native-hud-active .customOverlay, html.dol-ios-native-hud-active #customOverlay {',
+          '    top: 46px !important;',
+          '    bottom: 64px !important;',
+          '    max-height: calc(100% - 110px) !important;',
+          '  }',
           '}',
           'html.dol-ios-native-hud-active #cbtToggleMenu {',
           '  margin-left: 0 !important;',
@@ -1461,7 +1556,13 @@ struct WebViewContainer: UIViewRepresentable {
           '}'
         ].join('\\n');
 
-        window.__dolScheduleHUD && window.__dolScheduleHUD(40);
+        if (lastAppleThemeCSS !== cssText || style.textContent !== cssText) {
+          lastAppleThemeCSS = cssText;
+          style.textContent = cssText;
+        }
+        if (prevNative !== !!nativeUI) {
+          window.__dolScheduleHUD && window.__dolScheduleHUD(40, false);
+        }
       };
 
       // --- Layer 2: Live SugarCube State + Mod-Button Auto-Discovery Mirror ---
@@ -1537,12 +1638,46 @@ struct WebViewContainer: UIViewRepresentable {
         return out;
       }
 
-      window.__dolClickMirroredButton = function(id) {
+      window.__dolClickMirroredButton = function(id, key, label) {
         var el = hudBtnRegistry[id];
-        if (el && typeof el.click === 'function') {
+        if (el && el.isConnected && !el.disabled && typeof el.click === 'function') {
           el.click();
-          window.__dolScheduleHUD && window.__dolScheduleHUD(120);
+          window.__dolScheduleHUD && window.__dolScheduleHUD(120, false);
           return true;
+        }
+        // Re-resolve live DOM button if SugarCube re-rendered #story-caption / #overlayButtons since last snapshot
+        var selectors = [
+          '#overlayButtons button',
+          '#story-caption button',
+          '#ui-bar-body button',
+          '#mod-loader-gui button',
+          'button.mod-button'
+        ];
+        var nodes = document.querySelectorAll(selectors.join(','));
+        var targetLabel = String(label || '').replace(/\\s+/g, ' ').trim();
+        var targetKey = String(key || '').toLowerCase();
+        var fallbackByKey = null;
+        for (var i = 0; i < nodes.length; i++) {
+          var cand = nodes[i];
+          if (!cand || cand.disabled) continue;
+          if (cand.id === 'ui-bar-toggle' || cand.id === 'history-backward' || cand.id === 'history-forward') continue;
+          var txt = (cand.textContent || '').replace(/\\s+/g, ' ').trim();
+          if (targetLabel && txt === targetLabel) {
+            cand.click();
+            window.__dolScheduleHUD && window.__dolScheduleHUD(120, false);
+            return true;
+          }
+          if (!fallbackByKey && targetKey && normalizeBtnKey(txt) === targetKey) {
+            fallbackByKey = cand;
+          }
+        }
+        if (fallbackByKey) {
+          fallbackByKey.click();
+          window.__dolScheduleHUD && window.__dolScheduleHUD(120, false);
+          return true;
+        }
+        if (targetKey && coreButtonKeys[targetKey] && typeof window.__dolOpenOverlayByKey === 'function') {
+          return window.__dolOpenOverlayByKey(targetKey);
         }
         return false;
       };
@@ -1577,15 +1712,53 @@ struct WebViewContainer: UIViewRepresentable {
         return false;
       };
 
+      function isDialogOpen() {
+        try {
+          if (window.SugarCube && window.SugarCube.Dialog && typeof window.SugarCube.Dialog.isOpen === 'function') {
+            if (window.SugarCube.Dialog.isOpen()) return true;
+          }
+          var dlg = document.getElementById('ui-dialog');
+          if (dlg && dlg.classList.contains('open')) return true;
+        } catch (_) {}
+        return false;
+      }
+
+      function isCustomOverlayOpen() {
+        var ovContainer = document.querySelector('.customOverlayContainer');
+        var ov = document.getElementById('customOverlay') || document.querySelector('.customOverlay');
+        var containerVisible = !ovContainer || (!ovContainer.classList.contains('hidden') && ovContainer.style.display !== 'none');
+        return !!(containerVisible && ov && !ov.classList.contains('hidden') && ov.style.display !== 'none' && ov.innerHTML.trim().length > 0);
+      }
+
       window.__dolCloseOverlay = function() {
-        var closeBtn = document.querySelector('#customOverlay .close, .customOverlay .close, #customOverlay button.close, .customOverlay button.close, #customOverlayTitle button');
-        if (closeBtn) {
-          closeBtn.click();
-        } else if (typeof window.closeOverlay === 'function') {
-          window.closeOverlay();
-        } else {
-          var ov = document.getElementById('customOverlay') || document.querySelector('.customOverlayContainer');
-          if (ov) ov.classList.add('hidden');
+        try {
+          if (isDialogOpen()) {
+            if (window.SugarCube && window.SugarCube.Dialog && typeof window.SugarCube.Dialog.close === 'function') {
+              window.SugarCube.Dialog.close();
+            } else {
+              var dlgClose = document.getElementById('ui-dialog-close');
+              if (dlgClose) dlgClose.click();
+            }
+            window.__dolScheduleHUD && window.__dolScheduleHUD(120, false);
+            return;
+          }
+          // Never match #customOverlayTitle button (which hits tab buttons like Saves / Export/Import)
+          var closeBtn = document.querySelector(
+            '#customOverlayTitle .close, #customOverlay .close, .customOverlay .close, ' +
+            '#customOverlayTitle .customOverlayClose, #customOverlay [onclick*="closeOverlay"], .customOverlay [onclick*="closeOverlay"]'
+          );
+          if (closeBtn && typeof closeBtn.click === 'function') {
+            closeBtn.click();
+          } else if (typeof window.closeOverlay === 'function') {
+            window.closeOverlay();
+          } else {
+            var ov = document.getElementById('customOverlay');
+            var ovc = document.querySelector('.customOverlayContainer');
+            if (ov) ov.classList.add('hidden');
+            if (ovc) ovc.classList.add('hidden');
+          }
+        } catch (err) {
+          postLog('warn', ['Close overlay warning:', err]);
         }
         window.__dolScheduleHUD && window.__dolScheduleHUD(120, false);
       };
@@ -1601,6 +1774,8 @@ struct WebViewContainer: UIViewRepresentable {
       var blankPortraitRetries = 0;
       var portraitStreamTimer = null;
       var lastStreamFrameHash = '';
+      var portraitCompCanvas = null;
+      var lastUserScrollAt = 0;
 
       function canvasHasVisiblePixels(canvas) {
         try {
@@ -1620,7 +1795,7 @@ struct WebViewContainer: UIViewRepresentable {
         }
       }
 
-      function capturePortraitDataURL(force) {
+      function capturePortraitDataURL(force, skipBlankCheck) {
         var now = Date.now();
         if (!force && lastPortraitData && (now - lastPortraitAt) < 1000) {
           return lastPortraitData;
@@ -1641,10 +1816,12 @@ struct WebViewContainer: UIViewRepresentable {
               return im.complete && im.naturalWidth >= 100 && im.naturalHeight >= 100;
             });
             if (imgs.length > 0) {
-              var outImgC = document.createElement('canvas');
-              outImgC.width = imgs[0].naturalWidth;
-              outImgC.height = imgs[0].naturalHeight;
+              if (!portraitCompCanvas) portraitCompCanvas = document.createElement('canvas');
+              var outImgC = portraitCompCanvas;
+              if (outImgC.width !== imgs[0].naturalWidth) outImgC.width = imgs[0].naturalWidth;
+              if (outImgC.height !== imgs[0].naturalHeight) outImgC.height = imgs[0].naturalHeight;
               var ictx = outImgC.getContext('2d');
+              ictx.clearRect(0, 0, outImgC.width, outImgC.height);
               for (var k = 0; k < imgs.length; k++) {
                 try { ictx.drawImage(imgs[k], 0, 0); } catch (_) {}
               }
@@ -1663,16 +1840,18 @@ struct WebViewContainer: UIViewRepresentable {
             if (canvases[i].height > maxH) maxH = canvases[i].height;
           }
           if (maxW > 0 && maxH > 0) {
-            var comp = document.createElement('canvas');
-            comp.width = maxW;
-            comp.height = maxH;
+            if (!portraitCompCanvas) portraitCompCanvas = document.createElement('canvas');
+            var comp = portraitCompCanvas;
+            if (comp.width !== maxW) comp.width = maxW;
+            if (comp.height !== maxH) comp.height = maxH;
             var ctx = comp.getContext('2d');
+            ctx.clearRect(0, 0, maxW, maxH);
             for (var j = 0; j < canvases.length; j++) {
               if (canvases[j].width > 0 && canvases[j].height > 0) {
                 try { ctx.drawImage(canvases[j], 0, 0, maxW, maxH); } catch (_) {}
               }
             }
-            if (canvasHasVisiblePixels(comp)) {
+            if (skipBlankCheck || canvasHasVisiblePixels(comp)) {
               lastPortraitData = comp.toDataURL('image/png');
               lastPortraitAt = now;
               blankPortraitRetries = 0;
@@ -1847,7 +2026,10 @@ struct WebViewContainer: UIViewRepresentable {
         portraitStreamTimer = setInterval(function() {
           try {
             if (document.hidden) return;
-            var frame = capturePortraitDataURL(true);
+            // Pause live frames during active scrolling or overlays so touch & scroll stay 60fps
+            if ((Date.now() - lastUserScrollAt) < 650) return;
+            if (isCustomOverlayOpen() || isDialogOpen()) return;
+            var frame = capturePortraitDataURL(true, !!lastPortraitData);
             if (!frame) return;
             var h = quickHashString(frame);
             if (h !== lastStreamFrameHash) {
@@ -1855,7 +2037,7 @@ struct WebViewContainer: UIViewRepresentable {
               window.webkit.messageHandlers.dolPortraitFrame.postMessage(frame);
             }
           } catch (_) {}
-        }, 180);
+        }, 300);
       };
 
       function readLiveWeather(V) {
@@ -2156,10 +2338,7 @@ struct WebViewContainer: UIViewRepresentable {
             }
           }
 
-          var ovContainer = document.querySelector('.customOverlayContainer');
-          var ov = document.getElementById('customOverlay') || document.querySelector('.customOverlay');
-          var containerVisible = !ovContainer || (!ovContainer.classList.contains('hidden') && ovContainer.style.display !== 'none');
-          var hasOverlay = !!(containerVisible && ov && !ov.classList.contains('hidden') && ov.style.display !== 'none' && ov.innerHTML.trim().length > 0);
+          var hasOverlay = isCustomOverlayOpen() || isDialogOpen();
 
           var wInfo = readLiveWeather(V);
           var bodyTemp = readBodyTemperature(V);
@@ -2232,6 +2411,7 @@ struct WebViewContainer: UIViewRepresentable {
           try { window.webkit.messageHandlers.dolScroll.postMessage(!!dim); } catch (_) {}
         }
         window.addEventListener('scroll', function() {
+          lastUserScrollAt = Date.now();
           var y = window.scrollY || document.documentElement.scrollTop || 0;
           var docH = document.documentElement.scrollHeight || 0;
           var winH = window.innerHeight || 0;
@@ -2260,21 +2440,28 @@ struct WebViewContainer: UIViewRepresentable {
           }
         }, true);
 
-        if (typeof MutationObserver !== 'undefined') {
-          var mo = new MutationObserver(function() {
-            window.__dolScheduleHUD(280, false);
-          });
-          var observeTargets = function() {
-            var cap = document.getElementById('story-caption');
-            var ov = document.getElementById('customOverlay');
-            if (cap) mo.observe(cap, { childList: true, subtree: true });
-            if (ov) mo.observe(ov, { childList: true, attributes: true, attributeFilter: ['class', 'style'] });
-            return !!(cap || ov);
-          };
-          if (!observeTargets()) {
-            setTimeout(observeTargets, 1200);
+        var observedNodes = [];
+        var mo = (typeof MutationObserver !== 'undefined') ? new MutationObserver(function() {
+          window.__dolScheduleHUD(260, false);
+        }) : null;
+        function ensureMutationObservers() {
+          if (!mo) return;
+          var targets = [
+            { el: document.getElementById('story-caption'), opts: { childList: true, subtree: true } },
+            { el: document.getElementById('customOverlay'), opts: { childList: true, attributes: true, attributeFilter: ['class', 'style'] } },
+            { el: document.querySelector('.customOverlayContainer'), opts: { attributes: true, attributeFilter: ['class', 'style'] } },
+            { el: document.getElementById('ui-dialog'), opts: { attributes: true, attributeFilter: ['class', 'style'] } }
+          ];
+          for (var i = 0; i < targets.length; i++) {
+            var t = targets[i];
+            if (t.el && observedNodes.indexOf(t.el) === -1) {
+              observedNodes.push(t.el);
+              mo.observe(t.el, t.opts);
+            }
           }
         }
+        ensureMutationObservers();
+        setTimeout(ensureMutationObservers, 1200);
 
         // Auto-retry transient local 127.0.0.1 img/ load errors (e.g. app resume socket hiccup)
         document.addEventListener('error', function(ev) {
@@ -2319,9 +2506,8 @@ struct WebViewContainer: UIViewRepresentable {
           if (window.jQuery && window.jQuery(document)) {
             window.jQuery(document).on(':passageend :passagedisplay', function() {
               blankPortraitRetries = 0;
-              var ov = document.getElementById('customOverlay') || document.querySelector('.customOverlay');
-              var ovOpen = !!(ov && !ov.classList.contains('hidden') && ov.style.display !== 'none' && ov.innerHTML.trim().length > 0);
-              if (!ovOpen) {
+              ensureMutationObservers();
+              if (!isCustomOverlayOpen() && !isDialogOpen()) {
                 try { window.scrollTo(0, 0); } catch (_) {}
               }
               setChromeDimmed(false);

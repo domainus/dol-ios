@@ -92,7 +92,7 @@ struct ContentView: View {
                             showChangeAlerts: displaySettings.characterChangeAlertsEnabled,
                             onClickDOMButton: { btn in
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                webBridge.clickMirroredButton(id: btn.id)
+                                webBridge.clickMirroredButton(btn)
                             },
                             onCloseOverlay: {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -171,174 +171,173 @@ struct ContentView: View {
                             AmbientAtmosphereView(hud: hudState)
                         }
 
-                        // Layer 2 (iPhone): Floating Liquid Glass Top Status Pill + Bottom Tab Dock
+                        // Layer 2 (iPhone): Dismiss scrim only when expanded drawer is open
+                        if useNativeInGameChrome && !isIPadLayout && iPhoneStatsExpanded {
+                            Color.black.opacity(0.001)
+                                .ignoresSafeArea()
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                        iPhoneStatsExpanded = false
+                                    }
+                                }
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        // Optional Floating Draggable PiP Character Card (iPhone) — bounded strictly to card size via .offset
+                        if useNativeInGameChrome && !isIPadLayout && displaySettings.floatingCharacterPiPEnabled && !iPhoneStatsExpanded && !hudState.hasActiveOverlay {
+                            FloatingCharacterPiPView(
+                                hud: hudState,
+                                containerSize: safeSize,
+                                scenicBackdropEnabled: displaySettings.scenicBackdropEnabled,
+                                showChangeAlerts: displaySettings.characterChangeAlertsEnabled,
+                                onInspectPortrait: {
+                                    showingPortraitSheet = true
+                                }
+                            )
+                        }
+                    }
+                    .overlay(alignment: .top) {
                         if useNativeInGameChrome && !isIPadLayout {
                             let compactHeight = safeSize.height < 500
                             let maxDrawerH = min(336, max(160, safeSize.height * 0.58))
-
-                            if iPhoneStatsExpanded {
-                                Color.black.opacity(0.001)
-                                    .ignoresSafeArea()
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                            iPhoneStatsExpanded = false
-                                        }
-                                    }
-                            }
-
-                            VStack(spacing: 0) {
-                                NativeIPhoneTopBar(
-                                    hud: hudState,
-                                    isExpanded: $iPhoneStatsExpanded,
-                                    maxDrawerHeight: maxDrawerH,
-                                    isCompactHeight: compactHeight,
-                                    showMiniPortrait: displaySettings.miniPortraitInTopBar,
-                                    showChangeAlerts: displaySettings.characterChangeAlertsEnabled,
-                                    scenicBackdropEnabled: displaySettings.scenicBackdropEnabled,
-                                    isChromeDimmed: displaySettings.immersiveReadingMode && isReadingChromeDimmed,
-                                    onRestoreChrome: { isReadingChromeDimmed = false },
-                                    onCloseOverlay: {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        webBridge.closeActiveOverlay()
-                                    },
-                                    onHistoryBack: {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        webBridge.historyBack()
-                                    },
-                                    onHistoryForward: {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        webBridge.historyForward()
-                                    },
-                                    onToggleErrorReporter: {
-                                        webBridge.toggleErrorReporter()
-                                    },
-                                    onInspectPortrait: {
-                                        showingPortraitSheet = true
-                                    },
-                                    onQuickSave: {
-                                        Task { await performQuickSave() }
-                                    },
-                                    onQuickLoad: {
-                                        confirmQuickLoad = true
-                                    }
-                                )
-                                Spacer(minLength: 0)
-                                NativeIPhoneBottomBar(
-                                    hud: hudState,
-                                    modStore: modStore,
-                                    cloudSync: cloudSync,
-                                    catalog: catalog,
-                                    isCompactHeight: compactHeight,
-                                    isChromeDimmed: displaySettings.immersiveReadingMode && isReadingChromeDimmed,
-                                    onRestoreChrome: { isReadingChromeDimmed = false },
-                                    onClickDOMButton: { btn in
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        iPhoneStatsExpanded = false
-                                        webBridge.clickMirroredButton(id: btn.id)
-                                    },
-                                    onOpenManager: {
-                                        showingControlSheet = true
-                                    },
-                                    onSwitchToClassic: {
-                                        displaySettings.nativeUIEnabled = false
-                                    },
-                                    onHistoryBack: {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        webBridge.historyBack()
-                                    },
-                                    onHistoryForward: {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        webBridge.historyForward()
-                                    },
-                                    onToggleErrorReporter: {
-                                        webBridge.toggleErrorReporter()
-                                    },
-                                    onQuickSave: {
-                                        Task { await performQuickSave() }
-                                    },
-                                    onQuickLoad: {
-                                        confirmQuickLoad = true
-                                    }
-                                )
-                            }
-
-                            // Optional Floating Draggable PiP Character Card (iPhone)
-                            if displaySettings.floatingCharacterPiPEnabled && !iPhoneStatsExpanded && !hudState.hasActiveOverlay {
-                                FloatingCharacterPiPView(
-                                    hud: hudState,
-                                    containerSize: safeSize,
-                                    scenicBackdropEnabled: displaySettings.scenicBackdropEnabled,
-                                    showChangeAlerts: displaySettings.characterChangeAlertsEnabled,
-                                    onInspectPortrait: {
-                                        showingPortraitSheet = true
-                                    }
-                                )
-                            }
-                        }
-
-                        // Main Menu (Start Screen): Floating Liquid Glass Saves / Quick Load / Options / Manager Bar
-                        if useNativeStartChrome {
-                            VStack(spacing: 0) {
-                                Spacer(minLength: 0)
-                                NativeStartScreenBar(
-                                    hud: hudState,
-                                    modStore: modStore,
-                                    cloudSync: cloudSync,
-                                    catalog: catalog,
-                                    onOpenOverlay: { key in
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        webBridge.openOverlay(key: key)
-                                    },
-                                    onCloseOverlay: {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        webBridge.closeActiveOverlay()
-                                    },
-                                    onQuickLoad: {
-                                        confirmQuickLoad = true
-                                    },
-                                    onOpenManager: {
-                                        showingControlSheet = true
-                                    }
-                                )
-                            }
-                        }
-
-                        // Collapsed iPad sidebar restore Liquid Glass controls
-                        if useNativeInGameChrome && isIPadLayout && !iPadSidebarVisible {
-                            VStack {
-                                HStack(spacing: 8) {
-                                    LiquidGlassGroup(spacing: 8) {
-                                        HStack(spacing: 8) {
-                                            Button {
-                                                withAnimation(.easeInOut(duration: 0.22)) {
-                                                    iPadSidebarVisible = true
-                                                }
-                                            } label: {
-                                                Image(systemName: "sidebar.left")
-                                                    .font(.subheadline.weight(.semibold))
-                                                    .frame(width: 38, height: 38)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .liquidGlassCircle(interactive: true)
-
-                                            if hudState.hasActiveOverlay {
-                                                Button("Close Overlay") {
-                                                    webBridge.closeActiveOverlay()
-                                                }
-                                                .font(.caption.weight(.semibold))
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 9)
-                                                .buttonStyle(.plain)
-                                                .liquidGlassCapsule(interactive: true, tint: .accentColor)
-                                            }
-                                        }
-                                    }
-                                    Spacer()
+                            NativeIPhoneTopBar(
+                                hud: hudState,
+                                isExpanded: $iPhoneStatsExpanded,
+                                maxDrawerHeight: maxDrawerH,
+                                isCompactHeight: compactHeight,
+                                showMiniPortrait: displaySettings.miniPortraitInTopBar,
+                                showChangeAlerts: displaySettings.characterChangeAlertsEnabled,
+                                scenicBackdropEnabled: displaySettings.scenicBackdropEnabled,
+                                isChromeDimmed: displaySettings.immersiveReadingMode && isReadingChromeDimmed,
+                                onRestoreChrome: { isReadingChromeDimmed = false },
+                                onCloseOverlay: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    isReadingChromeDimmed = false
+                                    webBridge.closeActiveOverlay()
+                                },
+                                onHistoryBack: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    webBridge.historyBack()
+                                },
+                                onHistoryForward: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    webBridge.historyForward()
+                                },
+                                onToggleErrorReporter: {
+                                    webBridge.toggleErrorReporter()
+                                },
+                                onInspectPortrait: {
+                                    showingPortraitSheet = true
+                                },
+                                onQuickSave: {
+                                    Task { await performQuickSave() }
+                                },
+                                onQuickLoad: {
+                                    confirmQuickLoad = true
                                 }
-                                .padding(12)
-                                Spacer()
+                            )
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if useNativeInGameChrome && !isIPadLayout {
+                            let compactHeight = safeSize.height < 500
+                            NativeIPhoneBottomBar(
+                                hud: hudState,
+                                modStore: modStore,
+                                cloudSync: cloudSync,
+                                catalog: catalog,
+                                isCompactHeight: compactHeight,
+                                isChromeDimmed: displaySettings.immersiveReadingMode && isReadingChromeDimmed,
+                                onRestoreChrome: { isReadingChromeDimmed = false },
+                                onClickDOMButton: { btn in
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    iPhoneStatsExpanded = false
+                                    isReadingChromeDimmed = false
+                                    webBridge.clickMirroredButton(btn)
+                                },
+                                onOpenOverlay: { key in
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    iPhoneStatsExpanded = false
+                                    isReadingChromeDimmed = false
+                                    webBridge.openOverlay(key: key)
+                                },
+                                onOpenManager: {
+                                    showingControlSheet = true
+                                },
+                                onSwitchToClassic: {
+                                    displaySettings.nativeUIEnabled = false
+                                },
+                                onHistoryBack: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    webBridge.historyBack()
+                                },
+                                onHistoryForward: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    webBridge.historyForward()
+                                },
+                                onToggleErrorReporter: {
+                                    webBridge.toggleErrorReporter()
+                                },
+                                onQuickSave: {
+                                    Task { await performQuickSave() }
+                                },
+                                onQuickLoad: {
+                                    confirmQuickLoad = true
+                                }
+                            )
+                        } else if useNativeStartChrome {
+                            NativeStartScreenBar(
+                                hud: hudState,
+                                modStore: modStore,
+                                cloudSync: cloudSync,
+                                catalog: catalog,
+                                onOpenOverlay: { key in
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    webBridge.openOverlay(key: key)
+                                },
+                                onCloseOverlay: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    webBridge.closeActiveOverlay()
+                                },
+                                onQuickLoad: {
+                                    confirmQuickLoad = true
+                                },
+                                onOpenManager: {
+                                    showingControlSheet = true
+                                }
+                            )
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if useNativeInGameChrome && isIPadLayout && !iPadSidebarVisible {
+                            LiquidGlassGroup(spacing: 8) {
+                                HStack(spacing: 8) {
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.22)) {
+                                            iPadSidebarVisible = true
+                                        }
+                                    } label: {
+                                        Image(systemName: "sidebar.left")
+                                            .font(.subheadline.weight(.semibold))
+                                            .frame(width: 38, height: 38)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .liquidGlassCircle(interactive: true)
+
+                                    if hudState.hasActiveOverlay {
+                                        Button("Close Overlay") {
+                                            webBridge.closeActiveOverlay()
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 9)
+                                        .buttonStyle(.plain)
+                                        .liquidGlassCapsule(interactive: true, tint: .accentColor)
+                                    }
+                                }
                             }
+                            .padding(12)
                         }
                     }
                 }
@@ -370,7 +369,13 @@ struct ContentView: View {
                 .accessibilityHidden(true)
 
                 // Classic UI (when Native HUD is off or before Start screen loads): show draggable Manager pill
+            }
+            .overlay(alignment: .topLeading) {
                 if !useNativeInGameChrome && !useNativeStartChrome {
+                    let pillW: CGFloat = isIPadLayout ? 72 : 62
+                    let pillH: CGFloat = isIPadLayout ? 36 : 32
+                    let pillTopLeftX = min(max(8, pillPos.x - pillW / 2 + dragOffset.width), max(8, safeSize.width - pillW - 8))
+                    let pillTopLeftY = min(max(8, pillPos.y - pillH / 2 + dragOffset.height), max(8, safeSize.height - pillH - 12))
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         showingControlSheet = true
@@ -393,11 +398,9 @@ struct ContentView: View {
                         .padding(.vertical, isIPadLayout ? 9 : 8)
                         .liquidGlassCapsule(interactive: true, tint: modStore.pendingReload ? .accentColor : nil)
                     }
+                    .buttonStyle(.plain)
                     .opacity((isDraggingHUD || modStore.pendingReload || cloudSync.pendingRemoteUpdate != nil) ? 1.0 : 0.72)
-                    .position(
-                        x: min(max(36, pillPos.x + dragOffset.width), max(36, safeSize.width - 36)),
-                        y: min(max(24, pillPos.y + dragOffset.height), max(24, safeSize.height - 32))
-                    )
+                    .contentShape(Capsule())
                     .gesture(
                         DragGesture(minimumDistance: 6)
                             .onChanged { value in
@@ -416,12 +419,12 @@ struct ContentView: View {
                                 }
                             }
                     )
+                    .offset(x: pillTopLeftX, y: pillTopLeftY)
                     .accessibilityLabel("Open DoL Mod and Save Manager")
                 }
-
-                // Bottom toast banner (save export / mod installed / newer iCloud save)
-                VStack {
-                    Spacer()
+            }
+            .overlay(alignment: .bottom) {
+                Group {
                     if let remote = cloudSync.pendingRemoteUpdate {
                         HStack(spacing: 10) {
                             Image(systemName: "icloud.and.arrow.down.fill")
@@ -581,10 +584,6 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
-            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
-        }
-        .onChange(of: shouldStreamLivePortrait) { active in
-            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.weather) { _ in
             AmbientSoundscapeEngine.shared.configure(
@@ -592,10 +591,6 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
-            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
-        }
-        .onChange(of: shouldStreamLivePortrait) { active in
-            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.inCombat) { _ in
             AmbientSoundscapeEngine.shared.configure(
@@ -603,10 +598,6 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
-            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
-        }
-        .onChange(of: shouldStreamLivePortrait) { active in
-            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.isInGame) { _ in
             AmbientSoundscapeEngine.shared.configure(
@@ -614,10 +605,6 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
-            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
-        }
-        .onChange(of: shouldStreamLivePortrait) { active in
-            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.isOutside) { _ in
             AmbientSoundscapeEngine.shared.configure(
@@ -625,15 +612,14 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
-            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
-        }
-        .onChange(of: shouldStreamLivePortrait) { active in
-            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.hasActiveOverlay) { isOpen in
-            if isOpen && iPhoneStatsExpanded {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    iPhoneStatsExpanded = false
+            if isOpen {
+                isReadingChromeDimmed = false
+                if iPhoneStatsExpanded {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        iPhoneStatsExpanded = false
+                    }
                 }
             }
         }
