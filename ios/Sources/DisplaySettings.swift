@@ -64,6 +64,13 @@ final class DisplaySettings: ObservableObject {
         static let autoShareExports = "dol.display.autoShareExports"
         static let twoFingerSidebarGesture = "dol.display.twoFingerSidebarGesture"
         static let numberKeyChoices = "dol.display.numberKeyChoices"
+        static let ambientAtmosphere = "dol.immersion.ambientAtmosphere"
+        static let contextualHaptics = "dol.immersion.contextualHaptics"
+        static let ambientSoundscape = "dol.immersion.ambientSoundscape"
+        static let ambientSoundscapeVolume = "dol.immersion.ambientSoundscapeVolume"
+        static let immersiveReadingMode = "dol.immersion.immersiveReadingMode"
+        static let passageTransitions = "dol.immersion.passageTransitions"
+        static let miniPortraitInTopBar = "dol.immersion.miniPortraitInTopBar"
     }
 
     /// Layer 2: Native SwiftUI Top/Bottom HUD (iPhone) and Split Sidebar (iPad) with auto-discovered mod buttons
@@ -121,6 +128,36 @@ final class DisplaySettings: ObservableObject {
         didSet { UserDefaults.standard.set(numberKeyChoices, forKey: Keys.numberKeyChoices) }
     }
 
+    // MARK: - Immersion Settings
+
+    @Published var ambientAtmosphereEnabled: Bool {
+        didSet { UserDefaults.standard.set(ambientAtmosphereEnabled, forKey: Keys.ambientAtmosphere) }
+    }
+
+    @Published var contextualHapticsEnabled: Bool {
+        didSet { UserDefaults.standard.set(contextualHapticsEnabled, forKey: Keys.contextualHaptics) }
+    }
+
+    @Published var ambientSoundscapeEnabled: Bool {
+        didSet { UserDefaults.standard.set(ambientSoundscapeEnabled, forKey: Keys.ambientSoundscape) }
+    }
+
+    @Published var ambientSoundscapeVolume: Double {
+        didSet { UserDefaults.standard.set(ambientSoundscapeVolume, forKey: Keys.ambientSoundscapeVolume) }
+    }
+
+    @Published var immersiveReadingMode: Bool {
+        didSet { UserDefaults.standard.set(immersiveReadingMode, forKey: Keys.immersiveReadingMode) }
+    }
+
+    @Published var passageTransitionsEnabled: Bool {
+        didSet { UserDefaults.standard.set(passageTransitionsEnabled, forKey: Keys.passageTransitions) }
+    }
+
+    @Published var miniPortraitInTopBar: Bool {
+        didSet { UserDefaults.standard.set(miniPortraitInTopBar, forKey: Keys.miniPortraitInTopBar) }
+    }
+
     init() {
         let defaults = UserDefaults.standard
         self.nativeUIEnabled = defaults.object(forKey: Keys.nativeUIEnabled) as? Bool ?? true
@@ -137,6 +174,14 @@ final class DisplaySettings: ObservableObject {
         self.autoShareExports = defaults.object(forKey: Keys.autoShareExports) as? Bool ?? false
         self.twoFingerSidebarGesture = defaults.object(forKey: Keys.twoFingerSidebarGesture) as? Bool ?? true
         self.numberKeyChoices = defaults.object(forKey: Keys.numberKeyChoices) as? Bool ?? true
+        self.ambientAtmosphereEnabled = defaults.object(forKey: Keys.ambientAtmosphere) as? Bool ?? true
+        self.contextualHapticsEnabled = defaults.object(forKey: Keys.contextualHaptics) as? Bool ?? true
+        self.ambientSoundscapeEnabled = defaults.object(forKey: Keys.ambientSoundscape) as? Bool ?? false
+        let savedVol = defaults.object(forKey: Keys.ambientSoundscapeVolume) as? Double ?? 0.45
+        self.ambientSoundscapeVolume = min(max(savedVol, 0.1), 1.0)
+        self.immersiveReadingMode = defaults.object(forKey: Keys.immersiveReadingMode) as? Bool ?? true
+        self.passageTransitionsEnabled = defaults.object(forKey: Keys.passageTransitions) as? Bool ?? true
+        self.miniPortraitInTopBar = defaults.object(forKey: Keys.miniPortraitInTopBar) as? Bool ?? true
         UIApplication.shared.isIdleTimerDisabled = awake
     }
 

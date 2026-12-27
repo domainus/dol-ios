@@ -58,7 +58,8 @@ final class WebViewBridge: ObservableObject {
         themeAppearance: AppleThemeAppearance = .dark,
         readingFont: AppleReadingFont = .system,
         nativeUIEnabled: Bool = true,
-        tapHapticsEnabled: Bool = true
+        tapHapticsEnabled: Bool = true,
+        passageTransitionsEnabled: Bool = true
     ) {
         guard let webView else { return }
         let clampedScale = min(max(scale, 0.8), 1.5)
@@ -68,10 +69,11 @@ final class WebViewBridge: ObservableObject {
         let themeFlag = appleThemeEnabled ? "true" : "false"
         let nativeFlag = nativeUIEnabled ? "true" : "false"
         let hapticFlag = tapHapticsEnabled ? "true" : "false"
+        let transitionFlag = passageTransitionsEnabled ? "true" : "false"
         let js = """
         window.__dolApplyResponsiveLayout && window.__dolApplyResponsiveLayout(\(clampedScale), \(readingFlag));
         window.__dolConfigureInput && window.__dolConfigureInput(\(swipeFlag), \(numKeyFlag), \(hapticFlag));
-        window.__dolApplyAppleTheme && window.__dolApplyAppleTheme(\(themeFlag), "\(themeAppearance.rawValue)", "\(readingFont.rawValue)", \(nativeFlag));
+        window.__dolApplyAppleTheme && window.__dolApplyAppleTheme(\(themeFlag), "\(themeAppearance.rawValue)", "\(readingFont.rawValue)", \(nativeFlag), \(transitionFlag));
         """
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
@@ -294,11 +296,13 @@ struct WebViewContainer: UIViewRepresentable {
     let readingFont: AppleReadingFont
     let nativeUIEnabled: Bool
     let tapHapticsEnabled: Bool
+    let passageTransitionsEnabled: Bool
     @ObservedObject var modStore: ModStore
     @ObservedObject var logStore: ConsoleLogStore
     @ObservedObject var hudState: GameHUDState
     @ObservedObject var bridge: WebViewBridge
     let onSavedFile: (URL) -> Void
+    let onScrollChromeDimmed: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -315,7 +319,9 @@ struct WebViewContainer: UIViewRepresentable {
             readingFont: readingFont,
             nativeUIEnabled: nativeUIEnabled,
             tapHapticsEnabled: tapHapticsEnabled,
-            onSavedFile: onSavedFile
+            passageTransitionsEnabled: passageTransitionsEnabled,
+            onSavedFile: onSavedFile,
+            onScrollChromeDimmed: onScrollChromeDimmed
         )
     }
 
@@ -326,6 +332,7 @@ struct WebViewContainer: UIViewRepresentable {
         contentController.add(weakHandler, name: "dolLog")
         contentController.add(weakHandler, name: "dolHUD")
         contentController.add(weakHandler, name: "dolHaptic")
+        contentController.add(weakHandler, name: "dolScroll")
 
         let bridgeScript = WKUserScript(
             source: Self.bridgeJS,
@@ -378,6 +385,7 @@ struct WebViewContainer: UIViewRepresentable {
         context.coordinator.readingFont = readingFont
         context.coordinator.nativeUIEnabled = nativeUIEnabled
         context.coordinator.tapHapticsEnabled = tapHapticsEnabled
+        context.coordinator.passageTransitionsEnabled = passageTransitionsEnabled
 
         if context.coordinator.lastReloadToken != reloadToken {
             context.coordinator.lastReloadToken = reloadToken
@@ -393,7 +401,8 @@ struct WebViewContainer: UIViewRepresentable {
                 themeAppearance: themeAppearance,
                 readingFont: readingFont,
                 nativeUIEnabled: nativeUIEnabled,
-                tapHapticsEnabled: tapHapticsEnabled
+                tapHapticsEnabled: tapHapticsEnabled,
+                passageTransitionsEnabled: passageTransitionsEnabled
             )
         }
     }
@@ -412,7 +421,9 @@ struct WebViewContainer: UIViewRepresentable {
         var readingFont: AppleReadingFont
         var nativeUIEnabled: Bool
         var tapHapticsEnabled: Bool
+        var passageTransitionsEnabled: Bool
         let onSavedFile: (URL) -> Void
+        let onScrollChromeDimmed: (Bool) -> Void
         var lastReloadToken: UUID = UUID()
         private var pendingDownloadDestination: URL?
         private var provisionalRetryCount = 0
@@ -431,7 +442,9 @@ struct WebViewContainer: UIViewRepresentable {
             readingFont: AppleReadingFont,
             nativeUIEnabled: Bool,
             tapHapticsEnabled: Bool,
-            onSavedFile: @escaping (URL) -> Void
+            passageTransitionsEnabled: Bool,
+            onSavedFile: @escaping (URL) -> Void,
+            onScrollChromeDimmed: @escaping (Bool) -> Void
         ) {
             self.modStore = modStore
             self.logStore = logStore
@@ -446,12 +459,23 @@ struct WebViewContainer: UIViewRepresentable {
             self.readingFont = readingFont
             self.nativeUIEnabled = nativeUIEnabled
             self.tapHapticsEnabled = tapHapticsEnabled
+            self.passageTransitionsEnabled = passageTransitionsEnabled
             self.onSavedFile = onSavedFile
+            self.onScrollChromeDimmed = onScrollChromeDimmed
         }
 
         // MARK: - WKScriptMessageHandler
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "dolScroll" {
+                if let dimmed = message.body as? Bool {
+                    Task { @MainActor in
+                        self.onScrollChromeDimmed(dimmed)
+                    }
+                }
+                return
+            }
+
             if message.name == "dolHaptic" {
                 if tapHapticsEnabled {
                     Task { @MainActor in
@@ -546,6 +570,7 @@ struct WebViewContainer: UIViewRepresentable {
             let font = readingFont
             let nativeUI = nativeUIEnabled
             let haptics = tapHapticsEnabled
+            let transitions = passageTransitionsEnabled
             Task { @MainActor in
                 self.bridge.applyResponsiveLayout(
                     scale: scale,
@@ -556,7 +581,8 @@ struct WebViewContainer: UIViewRepresentable {
                     themeAppearance: appearance,
                     readingFont: font,
                     nativeUIEnabled: nativeUI,
-                    tapHapticsEnabled: haptics
+                    tapHapticsEnabled: haptics,
+                    passageTransitionsEnabled: transitions
                 )
                 self.bridge.refreshHUD()
             }
@@ -1225,12 +1251,13 @@ struct WebViewContainer: UIViewRepresentable {
         }
       };
 
-      // --- Layer 1: Apple HIG Native Theme CSS ---
-      window.__dolApplyAppleTheme = function(enabled, appearance, font, nativeUI) {
+      // --- Layer 1: Apple HIG Native Theme CSS + Smooth Passage Transitions ---
+      window.__dolApplyAppleTheme = function(enabled, appearance, font, nativeUI, passageTransitions) {
         var root = document.documentElement;
         if (!root) return;
         window.__dolNativeUIRequested = !!nativeUI;
         root.classList.toggle('dol-ios-apple-theme', !!enabled);
+        root.classList.toggle('dol-ios-passage-transitions', passageTransitions !== false);
         ['dark', 'oled', 'sepia', 'light'].forEach(function(a) {
           root.classList.toggle('dol-ios-theme-' + a, a === appearance);
         });
@@ -1408,6 +1435,13 @@ struct WebViewContainer: UIViewRepresentable {
           'html.dol-ios-native-hud-active #cbtToggleMenu {',
           '  margin-left: 0 !important;',
           '  max-width: 100% !important;',
+          '}',
+          '@keyframes dolPassageFadeIn {',
+          '  from { opacity: 0.08; transform: translateY(5px); }',
+          '  to { opacity: 1; transform: translateY(0); }',
+          '}',
+          'html.dol-ios-passage-transitions #passages .passage {',
+          '  animation: dolPassageFadeIn 170ms cubic-bezier(0.22, 1, 0.36, 1) both;',
           '}'
         ].join('\\n');
 
@@ -1984,6 +2018,7 @@ struct WebViewContainer: UIViewRepresentable {
             dayState: wInfo.dayState,
             moonState: (V && V.moonstate) ? String(V.moonstate) : '',
             isOutside: !!(V && V.outside),
+            inCombat: !!(V && V.combat === 1),
             bodyTempText: bodyTemp.text,
             bodyTempLevel: bodyTemp.level,
             combatEffects: combatFx,
@@ -2021,13 +2056,40 @@ struct WebViewContainer: UIViewRepresentable {
         if (window.__dolHUDObserversAttached) return;
         window.__dolHUDObserversAttached = true;
 
+        // Immersive Reading Mode: dim floating glass chrome while scrolling down, restore on scroll up / edges / new passage
+        var lastScrollY = window.scrollY || 0;
+        var chromeDimmed = false;
+        function setChromeDimmed(dim) {
+          if (chromeDimmed === dim) return;
+          chromeDimmed = dim;
+          try { window.webkit.messageHandlers.dolScroll.postMessage(!!dim); } catch (_) {}
+        }
+        window.addEventListener('scroll', function() {
+          var y = window.scrollY || document.documentElement.scrollTop || 0;
+          var docH = document.documentElement.scrollHeight || 0;
+          var winH = window.innerHeight || 0;
+          var remaining = docH - (y + winH);
+          var dy = y - lastScrollY;
+          if (y < 24 || remaining < 44) {
+            setChromeDimmed(false);
+          } else if (dy > 26 && y > 72) {
+            setChromeDimmed(true);
+          } else if (dy < -16) {
+            setChromeDimmed(false);
+          }
+          lastScrollY = y;
+        }, { passive: true });
+
         document.addEventListener('click', function(ev) {
           var hit = ev.target && ev.target.closest ? ev.target.closest('a.link-internal, button, .macro-button') : null;
           if (hit) {
+            setChromeDimmed(false);
             if (window.__dolTapHapticsEnabled) {
               try { window.webkit.messageHandlers.dolHaptic.postMessage('light'); } catch (_) {}
             }
             window.__dolScheduleHUD(220, false);
+          } else if (chromeDimmed) {
+            setChromeDimmed(false);
           }
         }, true);
 
@@ -2095,6 +2157,7 @@ struct WebViewContainer: UIViewRepresentable {
               if (!ovOpen) {
                 try { window.scrollTo(0, 0); } catch (_) {}
               }
+              setChromeDimmed(false);
               window.__dolScheduleHUD(220, true);
               setTimeout(function() { window.__dolScheduleHUD(50, true); }, 750);
               setTimeout(function() {

@@ -555,6 +555,9 @@ struct NativeIPhoneTopBar: View {
     @Binding var isExpanded: Bool
     let maxDrawerHeight: CGFloat
     let isCompactHeight: Bool
+    let showMiniPortrait: Bool
+    let isChromeDimmed: Bool
+    let onRestoreChrome: () -> Void
     let onCloseOverlay: () -> Void
     let onHistoryBack: () -> Void
     let onHistoryForward: () -> Void
@@ -564,6 +567,7 @@ struct NativeIPhoneTopBar: View {
     let onQuickLoad: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var portraitPulse = false
 
     var body: some View {
         LiquidGlassGroup(spacing: 10) {
@@ -572,14 +576,37 @@ struct NativeIPhoneTopBar: View {
                     // Main Floating Liquid Glass Status Pill
                     HStack(spacing: 8) {
                         Button {
+                            onRestoreChrome()
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
                                 isExpanded.toggle()
                             }
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: hud.weatherSymbol)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tint)
+                                if showMiniPortrait, let portrait = hud.portraitImage {
+                                    ZStack {
+                                        Color.black.opacity(0.35)
+                                        Image(uiImage: portrait)
+                                            .interpolation(.none)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(width: 26, height: 26, alignment: .top)
+                                    }
+                                    .frame(width: 24, height: 24)
+                                    .clipShape(Circle())
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(
+                                                portraitPulse ? Color.accentColor : Color.primary.opacity(0.2),
+                                                lineWidth: portraitPulse ? 1.8 : 0.8
+                                            )
+                                    )
+                                    .scaleEffect(portraitPulse ? 1.12 : 1.0)
+                                    .animation(.spring(response: 0.3, dampingFraction: 0.65), value: portraitPulse)
+                                } else {
+                                    Image(systemName: hud.weatherSymbol)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tint)
+                                }
                                 Text(hud.timeText.isEmpty ? hud.location : hud.timeText)
                                     .font(.caption.weight(.semibold).monospacedDigit())
                                     .lineLimit(1)
@@ -667,6 +694,15 @@ struct NativeIPhoneTopBar: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
+                .opacity((isChromeDimmed && !isExpanded && !hud.hasActiveOverlay) ? 0.42 : 1.0)
+                .scaleEffect((isChromeDimmed && !isExpanded && !hud.hasActiveOverlay) ? 0.97 : 1.0, anchor: .top)
+                .animation(.easeInOut(duration: 0.24), value: isChromeDimmed)
+                .onChange(of: hud.portraitRevision) { _ in
+                    portraitPulse = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+                        portraitPulse = false
+                    }
+                }
 
                 // Floating Liquid Glass Expanded Character + Weather + Stats Card
                 if isExpanded {
@@ -837,6 +873,8 @@ struct NativeIPhoneBottomBar: View {
     @ObservedObject var cloudSync: CloudSyncManager
     @ObservedObject var catalog: ModCatalogService
     let isCompactHeight: Bool
+    let isChromeDimmed: Bool
+    let onRestoreChrome: () -> Void
     let onClickDOMButton: (MirroredDOMButton) -> Void
     let onOpenManager: () -> Void
     let onSwitchToClassic: () -> Void
@@ -973,6 +1011,12 @@ struct NativeIPhoneBottomBar: View {
             .padding(.horizontal, 12)
             .padding(.bottom, isCompactHeight ? 2 : 6)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .opacity((isChromeDimmed && !hud.hasActiveOverlay) ? 0.30 : 1.0)
+            .scaleEffect((isChromeDimmed && !hud.hasActiveOverlay) ? 0.96 : 1.0, anchor: .bottom)
+            .animation(.easeInOut(duration: 0.24), value: isChromeDimmed)
+            .simultaneousGesture(TapGesture().onEnded {
+                if isChromeDimmed { onRestoreChrome() }
+            })
         }
     }
 

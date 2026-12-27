@@ -44,6 +44,7 @@ struct ContentView: View {
     @State private var showingPortraitSheet = false
     @State private var confirmQuickLoad = false
     @State private var managerDetent: PresentationDetent = .large
+    @State private var isReadingChromeDimmed = false
 
     private var useNativeInGameChrome: Bool {
         displaySettings.nativeUIEnabled && hudState.isInGame
@@ -134,6 +135,7 @@ struct ContentView: View {
                             readingFont: displaySettings.readingFont,
                             nativeUIEnabled: displaySettings.nativeUIEnabled,
                             tapHapticsEnabled: displaySettings.tapHapticsEnabled,
+                            passageTransitionsEnabled: displaySettings.passageTransitionsEnabled,
                             modStore: modStore,
                             logStore: logStore,
                             hudState: hudState,
@@ -143,8 +145,20 @@ struct ContentView: View {
                                 if displaySettings.autoShareExports {
                                     shareItem = ShareSheetItem(url: url)
                                 }
+                            },
+                            onScrollChromeDimmed: { dimmed in
+                                if displaySettings.immersiveReadingMode {
+                                    isReadingChromeDimmed = dimmed
+                                } else if isReadingChromeDimmed {
+                                    isReadingChromeDimmed = false
+                                }
                             }
                         )
+
+                        // Reactive Ambient Atmosphere (Time-of-day glow, weather particles, combat vignette)
+                        if displaySettings.ambientAtmosphereEnabled && hudState.isInGame {
+                            AmbientAtmosphereView(hud: hudState)
+                        }
 
                         // Layer 2 (iPhone): Floating Liquid Glass Top Status Pill + Bottom Tab Dock
                         if useNativeInGameChrome && !isIPadLayout {
@@ -168,6 +182,9 @@ struct ContentView: View {
                                     isExpanded: $iPhoneStatsExpanded,
                                     maxDrawerHeight: maxDrawerH,
                                     isCompactHeight: compactHeight,
+                                    showMiniPortrait: displaySettings.miniPortraitInTopBar,
+                                    isChromeDimmed: displaySettings.immersiveReadingMode && isReadingChromeDimmed,
+                                    onRestoreChrome: { isReadingChromeDimmed = false },
                                     onCloseOverlay: {
                                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                         webBridge.closeActiveOverlay()
@@ -200,6 +217,8 @@ struct ContentView: View {
                                     cloudSync: cloudSync,
                                     catalog: catalog,
                                     isCompactHeight: compactHeight,
+                                    isChromeDimmed: displaySettings.immersiveReadingMode && isReadingChromeDimmed,
+                                    onRestoreChrome: { isReadingChromeDimmed = false },
                                     onClickDOMButton: { btn in
                                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                         iPhoneStatsExpanded = false
@@ -484,12 +503,73 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(displaySettings.appleThemeEnabled ? displaySettings.themeAppearance.preferredColorScheme : .dark)
+        .onAppear {
+            hudState.onImmersionEvent = { event in
+                ContextualHapticsEngine.shared.handle(event, enabled: displaySettings.contextualHapticsEnabled)
+            }
+            AmbientSoundscapeEngine.shared.configure(
+                enabled: displaySettings.ambientSoundscapeEnabled,
+                volume: displaySettings.ambientSoundscapeVolume,
+                hud: hudState
+            )
+        }
+        .onChange(of: displaySettings.immersiveReadingMode) { enabled in
+            if !enabled { isReadingChromeDimmed = false }
+        }
+        .onChange(of: displaySettings.ambientSoundscapeEnabled) { enabled in
+            AmbientSoundscapeEngine.shared.configure(
+                enabled: enabled,
+                volume: displaySettings.ambientSoundscapeVolume,
+                hud: hudState
+            )
+        }
+        .onChange(of: displaySettings.ambientSoundscapeVolume) { vol in
+            AmbientSoundscapeEngine.shared.configure(
+                enabled: displaySettings.ambientSoundscapeEnabled,
+                volume: vol,
+                hud: hudState
+            )
+        }
         .onChange(of: hudState.passageTitle) { _ in
+            isReadingChromeDimmed = false
             if iPhoneStatsExpanded {
                 withAnimation(.easeOut(duration: 0.2)) {
                     iPhoneStatsExpanded = false
                 }
             }
+            AmbientSoundscapeEngine.shared.configure(
+                enabled: displaySettings.ambientSoundscapeEnabled,
+                volume: displaySettings.ambientSoundscapeVolume,
+                hud: hudState
+            )
+        }
+        .onChange(of: hudState.weather) { _ in
+            AmbientSoundscapeEngine.shared.configure(
+                enabled: displaySettings.ambientSoundscapeEnabled,
+                volume: displaySettings.ambientSoundscapeVolume,
+                hud: hudState
+            )
+        }
+        .onChange(of: hudState.inCombat) { _ in
+            AmbientSoundscapeEngine.shared.configure(
+                enabled: displaySettings.ambientSoundscapeEnabled,
+                volume: displaySettings.ambientSoundscapeVolume,
+                hud: hudState
+            )
+        }
+        .onChange(of: hudState.isInGame) { _ in
+            AmbientSoundscapeEngine.shared.configure(
+                enabled: displaySettings.ambientSoundscapeEnabled,
+                volume: displaySettings.ambientSoundscapeVolume,
+                hud: hudState
+            )
+        }
+        .onChange(of: hudState.isOutside) { _ in
+            AmbientSoundscapeEngine.shared.configure(
+                enabled: displaySettings.ambientSoundscapeEnabled,
+                volume: displaySettings.ambientSoundscapeVolume,
+                hud: hudState
+            )
         }
         .onChange(of: hudState.hasActiveOverlay) { isOpen in
             if isOpen && iPhoneStatsExpanded {

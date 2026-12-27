@@ -63,6 +63,13 @@ struct DoLApp: App {
                 case .active:
                     modStore.refresh()
                     server.verifyOrRestart()
+                    ContextualHapticsEngine.shared.prepareEngine()
+                    AmbientSoundscapeEngine.shared.setForeground(
+                        true,
+                        enabled: displaySettings.ambientSoundscapeEnabled,
+                        volume: displaySettings.ambientSoundscapeVolume,
+                        hud: hudState
+                    )
                     Task {
                         await catalog.checkAppUpdateIfNeeded()
                     }
@@ -75,6 +82,12 @@ struct DoLApp: App {
                         }
                     }
                 case .background:
+                    AmbientSoundscapeEngine.shared.setForeground(
+                        false,
+                        enabled: displaySettings.ambientSoundscapeEnabled,
+                        volume: displaySettings.ambientSoundscapeVolume,
+                        hud: hudState
+                    )
                     if cloudSync.isConfigured && cloudSync.autoSyncEnabled {
                         var bgTaskID: UIBackgroundTaskIdentifier = .invalid
                         bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "DoLCloudSync") {

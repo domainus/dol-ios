@@ -898,6 +898,33 @@ struct ControlSheetView: View {
             }
 
             Section {
+                Toggle("Ambient Atmosphere (Time, Weather & Danger)", isOn: $displaySettings.ambientAtmosphereEnabled)
+                Toggle("Contextual Core Haptics (Combat & Events)", isOn: $displaySettings.contextualHapticsEnabled)
+                Toggle("Procedural Ambient Soundscape", isOn: $displaySettings.ambientSoundscapeEnabled)
+
+                if displaySettings.ambientSoundscapeEnabled {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Soundscape Volume")
+                            Spacer()
+                            Text("\(Int(round(displaySettings.ambientSoundscapeVolume * 100)))%")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $displaySettings.ambientSoundscapeVolume, in: 0.1...1.0, step: 0.05)
+                    }
+                }
+
+                Toggle("Immersive Reading Mode (Auto-Fade HUD)", isOn: $displaySettings.immersiveReadingMode)
+                Toggle("Smooth Passage Transitions", isOn: $displaySettings.passageTransitionsEnabled)
+                Toggle("Live Mini-Portrait in Top Pill", isOn: $displaySettings.miniPortraitInTopBar)
+            } header: {
+                Text("Immersion")
+            } footer: {
+                Text("Ambient soundscape synthesizes rain, wind, surf, and subtle stress heartbeats natively with zero extra audio files, respects the silent switch, and mixes cleanly with your music.")
+            }
+
+            Section {
                 Toggle("Auto-Scale for Screen Size", isOn: $displaySettings.autoScale)
 
                 if displaySettings.autoScale {

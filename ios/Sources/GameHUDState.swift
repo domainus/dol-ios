@@ -63,6 +63,7 @@ struct RawHUDPayload: Codable {
     let dayState: String?
     let moonState: String
     let isOutside: Bool?
+    let inCombat: Bool?
     let bodyTempText: String?
     let bodyTempLevel: String? // "cold" | "cool" | "normal" | "warm" | "hot"
     let combatEffects: [String]?
@@ -97,6 +98,7 @@ final class GameHUDState: ObservableObject {
     @Published private(set) var dayState: String = ""
     @Published private(set) var moonState: String = ""
     @Published private(set) var isOutside: Bool = false
+    @Published private(set) var inCombat: Bool = false
     @Published private(set) var bodyTempText: String = ""
     @Published private(set) var bodyTempLevel: String = "normal"
     @Published private(set) var combatEffects: [String] = []
@@ -117,9 +119,16 @@ final class GameHUDState: ObservableObject {
     @Published private(set) var modButtons: [MirroredDOMButton] = []
     @Published private(set) var portraitImage: UIImage?
     @Published private(set) var weatherImage: UIImage?
+    @Published private(set) var portraitRevision: Int = 0
+
+    var onImmersionEvent: ((ImmersionEvent) -> Void)?
 
     private var lastPortraitHash: Int = 0
     private var lastWeatherHash: Int = 0
+    private var lastStressFrac: Double = 0
+    private var lastPainFrac: Double = 0
+    private var lastDateText: String = ""
+    private var hasReceivedInitialSnapshot: Bool = false
 
     var formattedMoney: String {
         let pounds = Double(moneyPence) / 100.0
@@ -162,6 +171,9 @@ final class GameHUDState: ObservableObject {
         guard let payload = try? JSONDecoder().decode(RawHUDPayload.self, from: jsonData) else {
             return
         }
+        let wasInCombat = inCombat
+        let newInCombat = payload.inCombat ?? !(payload.combatEffects ?? []).isEmpty
+
         isInGame = payload.isInGame
         isStartScreen = payload.isStartScreen ?? false
         passageTitle = payload.passageTitle
@@ -173,6 +185,7 @@ final class GameHUDState: ObservableObject {
         dayState = payload.dayState ?? ""
         moonState = payload.moonState
         isOutside = payload.isOutside ?? false
+        inCombat = newInCombat
         bodyTempText = payload.bodyTempText ?? ""
         bodyTempLevel = payload.bodyTempLevel ?? "normal"
         combatEffects = payload.combatEffects ?? []
@@ -192,12 +205,18 @@ final class GameHUDState: ObservableObject {
         coreButtons = payload.buttons.filter { !$0.isMod }
         modButtons = payload.buttons.filter { $0.isMod }
 
+        var portraitUpdated = false
         if let dataURL = payload.portraitDataURL, !dataURL.isEmpty {
             let h = dataURL.hashValue
             if h != lastPortraitHash {
+                let hadPrevious = (lastPortraitHash != 0)
                 lastPortraitHash = h
                 if let img = decodeDataURL(dataURL) {
                     portraitImage = img
+                    if hadPrevious {
+                        portraitRevision += 1
+                        portraitUpdated = true
+                    }
                 }
             }
         }
@@ -209,6 +228,28 @@ final class GameHUDState: ObservableObject {
                     weatherImage = img
                 }
             }
+        }
+
+        let stressFrac = stats.first(where: { $0.key == "stress" })?.fraction ?? 0
+        let painFrac = stats.first(where: { $0.key == "pain" })?.fraction ?? 0
+
+        if hasReceivedInitialSnapshot && isInGame {
+            if !wasInCombat && newInCombat {
+                onImmersionEvent?(.enteredCombat)
+            } else if (painFrac - lastPainFrac) >= 0.14 || (stressFrac - lastStressFrac) >= 0.16 {
+                onImmersionEvent?(.statSpike(severe: painFrac >= 0.6 || stressFrac >= 0.7))
+            } else if !lastDateText.isEmpty && !dateText.isEmpty && dateText != lastDateText {
+                onImmersionEvent?(.dayChanged)
+            } else if portraitUpdated {
+                onImmersionEvent?(.portraitChanged)
+            }
+        }
+
+        hasReceivedInitialSnapshot = hasReceivedInitialSnapshot || isInGame
+        lastStressFrac = stressFrac
+        lastPainFrac = painFrac
+        if !dateText.isEmpty {
+            lastDateText = dateText
         }
     }
 
@@ -231,6 +272,7 @@ final class GameHUDState: ObservableObject {
         temperatureText = ""
         dayState = ""
         isOutside = false
+        inCombat = false
         bodyTempText = ""
         bodyTempLevel = "normal"
         combatEffects = []
@@ -249,7 +291,12 @@ final class GameHUDState: ObservableObject {
         modButtons = []
         portraitImage = nil
         weatherImage = nil
+        portraitRevision = 0
         lastPortraitHash = 0
         lastWeatherHash = 0
+        lastStressFrac = 0
+        lastPainFrac = 0
+        lastDateText = ""
+        hasReceivedInitialSnapshot = false
     }
 }
