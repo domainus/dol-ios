@@ -104,7 +104,7 @@ final class ModCatalogService: ObservableObject {
     static let defaultCatalogURL = "https://raw.githubusercontent.com/domainus/dol-ios/main/catalog/mods.json"
     static let altStoreSourceURL = "https://raw.githubusercontent.com/domainus/dol-ios/main/altstore/source.json"
     private static let customCatalogKey = "dol.catalog.customURL"
-    private static let userAgent = "OpenAI File Downloader, XaiImageApiFetch/1.0"
+    private nonisolated static let userAgent = "OpenAI File Downloader, XaiImageApiFetch/1.0"
 
     @Published private(set) var items: [CatalogModItem] = ModCatalogService.loadBundledCatalog()
     @Published private(set) var isLoadingCatalog: Bool = false

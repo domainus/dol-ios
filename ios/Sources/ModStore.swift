@@ -385,7 +385,7 @@ final class ModStore: ObservableObject {
         guard let idx = mods.firstIndex(where: { $0.filename == filename }), idx > 0 else { return }
         let entry = mods.remove(at: idx)
         mods.insert(entry, at: 0)
-        persistConfig()
+        persistModConfig()
         pendingReload = true
         onConfigChanged?()
     }
