@@ -871,11 +871,11 @@ struct WebViewContainer: UIViewRepresentable {
           '}',
           'input, select, textarea { font-size: max(16px, 1em) !important; }',
           'html.dol-ios-start-bar-active #story { padding-bottom: 120px !important; }',
-          'html.dol-ios-start-bar-active .customOverlay, html.dol-ios-start-bar-active #customOverlay {',
+          'html.dol-ios-start-bar-active .customOverlay:not(.hidden, [hidden]), html.dol-ios-start-bar-active #customOverlay:not(.hidden, [hidden]) {',
           '  top: 10px !important;',
           '  bottom: 80px !important;',
           '  max-height: calc(100% - 90px) !important;',
-          '  display: flex !important;',
+          '  display: flex;',
           '  flex-direction: column !important;',
           '}',
           '#passages {',
@@ -954,14 +954,14 @@ struct WebViewContainer: UIViewRepresentable {
           '    right: 0 !important;',
           '    width: 100% !important;',
           '  }',
-          '  html:not(.dol-ios-native-hud-active) .customOverlay {',
+          '  html:not(.dol-ios-native-hud-active) .customOverlay:not(.hidden, [hidden]) {',
           '    left: 8px !important;',
           '    right: 8px !important;',
           '    top: 8px !important;',
           '    bottom: 8px !important;',
           '    width: auto !important;',
           '    max-width: calc(100vw - 16px) !important;',
-          '    display: flex !important;',
+          '    display: flex;',
           '    flex-direction: column !important;',
           '    overflow-y: auto !important;',
           '    overflow-x: auto !important;',
@@ -1507,7 +1507,7 @@ struct WebViewContainer: UIViewRepresentable {
           '  height: 100% !important;',
           '  max-width: 100% !important;',
           '}',
-          'html.dol-ios-native-hud-active .customOverlay, html.dol-ios-native-hud-active #customOverlay {',
+          'html.dol-ios-native-hud-active .customOverlay:not(.hidden, [hidden]), html.dol-ios-native-hud-active #customOverlay:not(.hidden, [hidden]) {',
           '  position: absolute !important;',
           '  top: 8px !important;',
           '  right: 8px !important;',
@@ -1517,7 +1517,7 @@ struct WebViewContainer: UIViewRepresentable {
           '  height: auto !important;',
           '  max-width: calc(100% - 16px) !important;',
           '  max-height: calc(100% - 16px) !important;',
-          '  display: flex !important;',
+          '  display: flex;',
           '  flex-direction: column !important;',
           '  overflow-y: auto !important;',
           '  overflow-x: auto !important;',
@@ -1555,6 +1555,9 @@ struct WebViewContainer: UIViewRepresentable {
           '  animation: dolPassageFadeIn 160ms cubic-bezier(0.22, 1, 0.36, 1);',
           '}'
         ].join('\\n');
+
+        // A skin such as Sakura supplies its own foreground and background pair.
+        cssText = cssText.replaceAll('html.dol-ios-apple-theme', 'html.dol-ios-apple-theme:not([data-dol-tone])');
 
         if (lastAppleThemeCSS !== cssText || style.textContent !== cssText) {
           lastAppleThemeCSS = cssText;
@@ -1731,6 +1734,7 @@ struct WebViewContainer: UIViewRepresentable {
       }
 
       window.__dolCloseOverlay = function() {
+        if (document.querySelector('#story.gateBlur, #ui-bar.gateBlur')) return;
         try {
           if (isDialogOpen()) {
             if (window.SugarCube && window.SugarCube.Dialog && typeof window.SugarCube.Dialog.close === 'function') {
@@ -2014,6 +2018,19 @@ struct WebViewContainer: UIViewRepresentable {
         return str.length + ':' + h;
       }
 
+      // The game closes the eyes for only 100 ms. Read the frame index without
+      // copying pixels, retaining the normal capture cadence for other renderers.
+      function portraitKeyframe() {
+        try {
+          if (!window.Renderer || typeof Renderer.getAnimatingCanvas !== 'function') return '';
+          var canvas = document.querySelector('#img canvas.mainCanvas') || document.querySelector('#img canvas');
+          if (!canvas) return '';
+          var state = Renderer.getAnimatingCanvas(canvas.getContext('2d'));
+          if (!state || !state.playing || state.busy) return '';
+          return state.animations.map(function(a) { return a.keyframeIndex; }).join(',');
+        } catch (_) { return ''; }
+      }
+
       window.__dolSetPortraitStream = function(active) {
         if (!active) {
           if (portraitStreamTimer) {
@@ -2023,12 +2040,19 @@ struct WebViewContainer: UIViewRepresentable {
           return;
         }
         if (portraitStreamTimer) return;
+        var lastCapture = 0;
+        var lastKeyframe = '';
         portraitStreamTimer = setInterval(function() {
           try {
             if (document.hidden) return;
             // Pause live frames during active scrolling or overlays so touch & scroll stay 60fps
             if ((Date.now() - lastUserScrollAt) < 650) return;
             if (isCustomOverlayOpen() || isDialogOpen()) return;
+            var now = Date.now();
+            var keyframe = portraitKeyframe();
+            if (now - lastCapture < 300 && (!keyframe || keyframe === lastKeyframe)) return;
+            lastCapture = now;
+            if (keyframe) lastKeyframe = keyframe;
             var frame = capturePortraitDataURL(true, !!lastPortraitData);
             if (!frame) return;
             var h = quickHashString(frame);
@@ -2037,7 +2061,7 @@ struct WebViewContainer: UIViewRepresentable {
               window.webkit.messageHandlers.dolPortraitFrame.postMessage(frame);
             }
           } catch (_) {}
-        }, 300);
+        }, 50);
       };
 
       function readLiveWeather(V) {
@@ -2286,7 +2310,7 @@ struct WebViewContainer: UIViewRepresentable {
           var passage = (SC && SC.State && SC.State.passage) ? String(SC.State.passage) : '';
           var overlayButtonsEl = document.getElementById('overlayButtons');
           var isInGame = !!(V && passage && passage !== 'Start' && V.intro !== 1 && overlayButtonsEl);
-          var isStartScreen = !isInGame && (passage === 'Start' || !!document.getElementById('startCaption'));
+          var isStartScreen = !isInGame && !document.querySelector('#story.gateBlur, #ui-bar.gateBlur') && (passage === 'Start' || !!document.getElementById('startCaption'));
 
           document.documentElement.classList.toggle('dol-ios-native-hud-active', !!(window.__dolNativeUIRequested && isInGame));
           document.documentElement.classList.toggle('dol-ios-start-bar-active', !!(window.__dolNativeUIRequested && isStartScreen));

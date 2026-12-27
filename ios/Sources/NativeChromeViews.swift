@@ -27,7 +27,7 @@ extension View {
                     Capsule()
                         .strokeBorder((tint ?? Color.primary).opacity(0.18), lineWidth: 1)
                 )
-                .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         }
     }
 
@@ -54,7 +54,7 @@ extension View {
                     Circle()
                         .strokeBorder((tint ?? Color.primary).opacity(0.18), lineWidth: 1)
                 )
-                .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         }
     }
 
@@ -137,17 +137,9 @@ private struct StatGaugeRow: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.12))
-                    Capsule()
-                        .fill(stat.tintColor.gradient)
-                        .frame(width: max(4, geo.size.width * stat.fraction))
-                        .animation(.easeOut(duration: 0.25), value: stat.fraction)
-                }
-            }
-            .frame(height: 6)
+            ProgressView(value: stat.fraction)
+                .progressViewStyle(.linear)
+                .tint(stat.tintColor)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(stat.label)
@@ -205,7 +197,8 @@ struct NativeIPadSidebarView: View {
     @ObservedObject var modStore: ModStore
     @ObservedObject var cloudSync: CloudSyncManager
     @ObservedObject var catalog: ModCatalogService
-    @Environment(\.colorScheme) private var colorScheme
+    let compactSidebar: Bool
+    private var portraitHeight: CGFloat { compactSidebar ? 104 : 152 }
     let scenicBackdropEnabled: Bool
     let showChangeAlerts: Bool
     let onClickDOMButton: (MirroredDOMButton) -> Void
@@ -223,7 +216,7 @@ struct NativeIPadSidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Header with Undo/Redo, Error badge, and Collapse
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 Text(hud.location.isEmpty ? "Degrees of Lewdity" : hud.location)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
@@ -244,33 +237,32 @@ struct NativeIPadSidebarView: View {
 
                 Button(action: onHistoryBack) {
                     Image(systemName: "arrow.uturn.backward")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: 26, height: 26)
+                        .font(.body.weight(.medium))
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
-                .liquidGlassCircle(interactive: true)
-                .opacity(hud.canGoBack ? 1.0 : 0.35)
+                .contentShape(Rectangle())
                 .disabled(!hud.canGoBack)
                 .accessibilityLabel("Undo")
 
                 if hud.canGoForward {
                     Button(action: onHistoryForward) {
                         Image(systemName: "arrow.uturn.forward")
-                            .font(.caption.weight(.semibold))
-                            .frame(width: 26, height: 26)
+                            .font(.body.weight(.medium))
+                            .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
-                    .liquidGlassCircle(interactive: true)
+                    .contentShape(Rectangle())
                     .accessibilityLabel("Forward")
                 }
 
                 Button(action: onCollapseSidebar) {
                     Image(systemName: "sidebar.left")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: 28, height: 28)
+                        .font(.body.weight(.medium))
+                        .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
-                .liquidGlassCircle(interactive: true)
+                .contentShape(Rectangle())
                 .accessibilityLabel("Collapse Sidebar")
             }
             .padding(.horizontal, 12)
@@ -287,21 +279,10 @@ struct NativeIPadSidebarView: View {
                                         .interpolation(.none)
                                         .resizable()
                                         .scaledToFill()
-                                        .frame(width: 52, height: 152)
+                                        .frame(width: 52, height: portraitHeight)
                                         .clipped()
                                 }
                                 ZStack(alignment: .bottomTrailing) {
-                                    if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
-                                        Image(uiImage: bgImg)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .blur(radius: 10)
-                                            .opacity(0.45)
-                                            .overlay(Color.black.opacity(0.32))
-                                            .clipped()
-                                    } else {
-                                        Color.black.opacity(0.28)
-                                    }
                                     if let img = hud.portraitImage {
                                         Image(uiImage: img)
                                             .interpolation(.none)
@@ -323,7 +304,21 @@ struct NativeIPadSidebarView: View {
                                         .background(Color.black.opacity(0.45), in: Circle())
                                         .padding(6)
                                 }
-                                .frame(maxWidth: .infinity, minHeight: 152, maxHeight: 152)
+                                .frame(maxWidth: .infinity, minHeight: portraitHeight, maxHeight: portraitHeight)
+                                .background {
+                                    if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
+                                        Image(uiImage: bgImg)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .blur(radius: 10)
+                                            .opacity(0.45)
+                                            .overlay(Color.black.opacity(0.32))
+                                            .clipped()
+                                    } else {
+                                        Color.black.opacity(0.28)
+                                    }
+                                }
+                                .clipped()
                             }
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(
@@ -434,6 +429,42 @@ struct NativeIPadSidebarView: View {
                         .liquidGlassCapsule(interactive: true, tint: .accentColor)
                     }
 
+                    // Core Game Overlays Grid
+                    if !hud.coreButtons.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("GAME")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                                ForEach(hud.coreButtons) { btn in
+                                    Button {
+                                        onClickDOMButton(btn)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: sfSymbol(forButtonKey: btn.normalizedKey))
+                                                .font(.caption)
+                                            Text(btn.label.lowercased() == "characteristics" ? "CHARACTER" : btn.label)
+                                                .font(.caption.weight(.medium))
+                                                .lineLimit(2)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .frame(minHeight: 44)
+                                        .liquidGlassCard(
+                                            cornerRadius: 13,
+                                            interactive: true,
+                                            tint: btn.isActive ? .accentColor : nil
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(btn.label)
+                                }
+                            }
+                        }
+                    }
+
                     // Schedule reminder & outfit summary
                     if !hud.statusLines.isEmpty {
                         VStack(alignment: .leading, spacing: 5) {
@@ -463,45 +494,11 @@ struct NativeIPadSidebarView: View {
                     if !hud.tipText.isEmpty {
                         Text(hud.tipText)
                             .font(.caption2)
-                            .foregroundStyle(colorScheme == .light ? Color(red: 0.58, green: 0.36, blue: 0.0) : Color.yellow.opacity(0.95))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
-                            .liquidGlassCard(cornerRadius: 14, tint: colorScheme == .light ? .orange : .yellow)
-                    }
-
-                    // Core Game Overlays Grid
-                    if !hud.coreButtons.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("GAME")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                                ForEach(hud.coreButtons) { btn in
-                                    Button {
-                                        onClickDOMButton(btn)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: sfSymbol(forButtonKey: btn.normalizedKey))
-                                                .font(.caption)
-                                            Text(btn.label)
-                                                .font(.caption.weight(.medium))
-                                                .lineLimit(1)
-                                            Spacer(minLength: 0)
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 9)
-                                        .liquidGlassCard(
-                                            cornerRadius: 13,
-                                            interactive: true,
-                                            tint: btn.isActive ? .accentColor : nil
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
+                            .background(Color.yellow.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
                     }
 
                     // Auto-Discovered Mod Buttons (100% Mod Compatible!)
@@ -639,56 +636,45 @@ struct NativeIPhoneTopBar: View {
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.tint)
                                 }
-                                Text(hud.timeText.isEmpty ? hud.location : hud.timeText)
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .lineLimit(1)
-                                if !hud.temperatureText.isEmpty {
-                                    Text(hud.temperatureText)
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(hud.location.isEmpty ? hud.timeText : hud.location)
+                                        .font(.subheadline.weight(.semibold))
+                                    let details = [hud.location.isEmpty ? "" : hud.timeText, hud.temperatureText]
+                                        .filter { !$0.isEmpty }.joined(separator: " · ")
+                                    if !details.isEmpty {
+                                        Text(details)
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
-                                if !hud.location.isEmpty && !hud.timeText.isEmpty {
-                                    Text("•")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                    Text(hud.location)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                                .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            if !isCompactHeight && !hud.hasActiveOverlay {
+                                HStack(spacing: 4) {
+                                    ForEach(hud.stats.prefix(4)) { stat in
+                                        Circle()
+                                            .fill(stat.tintColor)
+                                            .frame(width: 6, height: 6)
+                                            .opacity(stat.fraction > 0.15 || stat.invertSeverity ? 1 : 0.3)
+                                    }
                                 }
                             }
-
-                            Spacer(minLength: 4)
-
-                            // Mini severity dots for Stress / Pain / Fatigue / Control
-                            HStack(spacing: 4) {
-                                ForEach(hud.stats.prefix(4)) { stat in
-                                    Circle()
-                                        .fill(stat.tintColor)
-                                        .frame(width: 6, height: 6)
-                                        .opacity(stat.fraction > 0.15 || stat.invertSeverity ? 1.0 : 0.3)
-                                }
-                            }
-
                             Text(hud.formattedMoney)
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(.green)
+                                .font(.subheadline.weight(.medium).monospacedDigit())
                                 .lineLimit(1)
                                 .layoutPriority(1)
-
                             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                                .font(.caption2.weight(.bold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 20, height: 20)
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, isCompactHeight ? 6 : 9)
+                        .frame(minHeight: 44)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .liquidGlassCapsule(interactive: true)
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .accessibilityLabel("\(hud.timeText), \(hud.location), \(hud.formattedMoney)\(hud.weatherSummary.isEmpty ? "" : ", \(hud.weatherSummary)")")
                     .accessibilityHint(isExpanded ? "Double-tap to collapse status drawer" : "Double-tap to expand character and stats")
 
@@ -697,7 +683,7 @@ struct NativeIPhoneTopBar: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.caption.bold())
                                 .foregroundStyle(.white)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 44, height: 44)
                         }
                         .buttonStyle(.plain)
                         .liquidGlassCircle(interactive: true, tint: .red)
@@ -706,18 +692,19 @@ struct NativeIPhoneTopBar: View {
 
                     if hud.hasActiveOverlay {
                         Button(action: onCloseOverlay) {
-                            Text("Close")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
+                            Image(systemName: "xmark")
+                                .font(.body.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .liquidGlassCapsule(interactive: true, tint: .accentColor)
+                        .liquidGlassCircle(interactive: true)
+                        .accessibilityLabel("Close Menu")
                         .layoutPriority(2)
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, 4)
+                .padding(.top, isCompactHeight ? 0 : 4)
                 .opacity((isChromeDimmed && !isExpanded && !hud.hasActiveOverlay) ? 0.42 : 1.0)
                 .scaleEffect((isChromeDimmed && !isExpanded && !hud.hasActiveOverlay) ? 0.97 : 1.0, anchor: .top)
                 .animation(.easeInOut(duration: 0.24), value: isChromeDimmed)
@@ -934,6 +921,64 @@ struct NativeIPhoneTopBar: View {
 
 // MARK: - iPhone Floating Liquid Glass Tab Bar + Detached Manager Glass Orb
 
+private struct DockLabel: View {
+    let title: String
+    let symbol: String
+    var selected = false
+    var badge: Color? = nil
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .symbolVariant(selected ? .fill : .none)
+                .frame(height: 21)
+                .overlay(alignment: .topTrailing) {
+                    if let badge {
+                        Circle().fill(badge).frame(width: 7, height: 7).offset(x: 4, y: -1)
+                    }
+                }
+            Text(title)
+                .font(.caption2.weight(selected ? .semibold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .frame(maxWidth: .infinity, minHeight: 46)
+        .foregroundStyle(selected ? Color.accentColor : Color.primary)
+        .background(selected ? Color.primary.opacity(0.09) : Color.clear, in: Capsule())
+        .contentShape(Rectangle())
+    }
+}
+
+private struct ManagerButton: View {
+    let pendingReload: Bool
+    let hasCloudUpdate: Bool
+    let hasUpdates: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.title3.weight(.medium))
+                .frame(width: 52, height: 52)
+                .overlay(alignment: .topTrailing) {
+                    if pendingReload || hasCloudUpdate || hasUpdates {
+                        Circle()
+                            .fill(hasCloudUpdate ? Color.accentColor : Color.orange)
+                            .frame(width: 8, height: 8)
+                            .offset(x: -8, y: 8)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .liquidGlassCircle(interactive: true)
+        .accessibilityLabel("Open DoL Manager")
+        .accessibilityValue(pendingReload ? "Reload needed" : hasCloudUpdate ? "Cloud save available" : hasUpdates ? "Updates available" : "")
+    }
+}
+
 struct NativeIPhoneBottomBar: View {
     @ObservedObject var hud: GameHUDState
     @ObservedObject var modStore: ModStore
@@ -964,9 +1009,9 @@ struct NativeIPhoneBottomBar: View {
                 // Primary Floating Liquid Glass Tab Pill (iOS 26/27 style)
                 HStack(spacing: 2) {
                     quickTabButton(key: "characteristics", fallbackLabel: "Stats", icon: "person.text.rectangle")
-                    quickTabButton(key: "social", fallbackLabel: "Social", icon: "person.2.fill")
-                    quickTabButton(key: "journal", fallbackLabel: "Journal", icon: "book.closed.fill")
-                    quickTabButton(key: "saves", fallbackLabel: "Saves", icon: "square.and.arrow.down.fill")
+                    quickTabButton(key: "social", fallbackLabel: "Social", icon: "person.2")
+                    quickTabButton(key: "journal", fallbackLabel: "Journal", icon: "book.closed")
+                    quickTabButton(key: "saves", fallbackLabel: "Saves", icon: "tray.and.arrow.down")
 
                     // More menu: remaining DoL overlays + History Undo/Forward + ALL auto-discovered Mod buttons + Classic fallback
                     Menu {
@@ -1031,55 +1076,24 @@ struct NativeIPhoneBottomBar: View {
                             }
                         }
                     } label: {
-                        VStack(spacing: 2) {
-                            ZStack(alignment: .topTrailing) {
-                                Image(systemName: "ellipsis.circle.fill")
-                                    .font(.system(size: 17, weight: .medium))
-                                if !hud.modButtons.isEmpty || hud.errorCount > 0 {
-                                    Circle()
-                                        .fill(hud.errorCount > 0 ? Color.red : Color.accentColor)
-                                        .frame(width: 6, height: 6)
-                                        .offset(x: 4, y: -2)
-                                }
-                            }
-                            Text("More")
-                                .font(.system(size: 10, weight: .medium))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .foregroundStyle(.primary)
-                        .contentShape(Capsule())
+                        DockLabel(title: "More", symbol: "ellipsis.circle",
+                                  badge: hud.errorCount > 0 ? .red : hud.modButtons.isEmpty ? nil : .accentColor)
                     }
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .liquidGlassCapsule(interactive: true)
+                .liquidGlassCapsule()
 
-                // Detached Trailing Liquid Glass Manager Orb (iOS 26/27 floating action orb)
-                Button {
+                ManagerButton(
+                    pendingReload: modStore.pendingReload,
+                    hasCloudUpdate: cloudSync.pendingRemoteUpdate != nil,
+                    hasUpdates: !catalog.availableUpdates.isEmpty || catalog.availableAppUpdate != nil
+                ) {
                     onRestoreChrome()
                     onOpenManager()
-                } label: {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: modStore.pendingReload ? "arrow.clockwise" : "slider.horizontal.3")
-                            .font(.system(size: isCompactHeight ? 16 : 18, weight: .semibold))
-                            .frame(width: isCompactHeight ? 42 : 50, height: isCompactHeight ? 42 : 50)
-                        if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty || catalog.availableAppUpdate != nil || modStore.pendingReload {
-                            Circle()
-                                .fill(cloudSync.pendingRemoteUpdate != nil ? Color.cyan : Color.orange)
-                                .frame(width: 8, height: 8)
-                                .offset(x: isCompactHeight ? -7 : -9, y: isCompactHeight ? 7 : 9)
-                        }
-                    }
-                    .foregroundStyle(modStore.pendingReload ? Color.accentColor : .primary)
-                    .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .liquidGlassCircle(interactive: true, tint: modStore.pendingReload ? .accentColor : nil)
-                .accessibilityLabel("Open DoL Manager")
             }
+            .frame(maxWidth: 540)
             .padding(.horizontal, 12)
             .padding(.bottom, isCompactHeight ? 2 : 6)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -1101,19 +1115,7 @@ struct NativeIPhoneBottomBar: View {
                 onOpenOverlay(key)
             }
         } label: {
-            VStack(spacing: 2) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: active ? .semibold : .medium))
-                Text(fallbackLabel)
-                    .font(.system(size: 10, weight: active ? .semibold : .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .background(active ? Color.accentColor.opacity(0.22) : Color.clear, in: Capsule())
-            .foregroundStyle(active ? Color.accentColor : .primary)
-            .contentShape(Capsule())
+            DockLabel(title: fallbackLabel, symbol: icon, selected: active)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(matched?.label ?? fallbackLabel)
@@ -1142,12 +1144,12 @@ struct NativeStartScreenBar: View {
                             Label("Close Menu", systemImage: "xmark.circle.fill")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
+                                .frame(minHeight: 46)
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(Color.accentColor)
                     } else {
-                        startBarButton(label: "Saves", icon: "square.and.arrow.down.fill") {
+                        startBarButton(label: "Saves", icon: "tray.and.arrow.down") {
                             onOpenOverlay("saves")
                         }
                         if hud.hasQuickSave {
@@ -1155,36 +1157,27 @@ struct NativeStartScreenBar: View {
                                 onQuickLoad()
                             }
                         }
-                        startBarButton(label: "Options", icon: "gearshape.fill") {
+                        startBarButton(label: "Options", icon: "gearshape") {
                             onOpenOverlay("options")
                         }
-                        startBarButton(label: "Feats", icon: "trophy.fill") {
+                        startBarButton(label: "Feats", icon: "trophy") {
                             onOpenOverlay("feats")
                         }
                     }
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .liquidGlassCapsule(interactive: true)
+                .liquidGlassCapsule()
 
-                Button(action: onOpenManager) {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: modStore.pendingReload ? "arrow.clockwise" : "slider.horizontal.3")
-                            .font(.system(size: 18, weight: .semibold))
-                            .frame(width: 50, height: 50)
-                        if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty || catalog.availableAppUpdate != nil || modStore.pendingReload {
-                            Circle()
-                                .fill(cloudSync.pendingRemoteUpdate != nil ? Color.cyan : Color.orange)
-                                .frame(width: 8, height: 8)
-                                .offset(x: -9, y: 9)
-                        }
-                    }
-                    .foregroundStyle(modStore.pendingReload ? Color.accentColor : .primary)
+                ManagerButton(
+                    pendingReload: modStore.pendingReload,
+                    hasCloudUpdate: cloudSync.pendingRemoteUpdate != nil,
+                    hasUpdates: !catalog.availableUpdates.isEmpty || catalog.availableAppUpdate != nil
+                ) {
+                    onOpenManager()
                 }
-                .buttonStyle(.plain)
-                .liquidGlassCircle(interactive: true, tint: modStore.pendingReload ? .accentColor : nil)
-                .accessibilityLabel("Open DoL Manager")
             }
+            .frame(maxWidth: 540)
             .padding(.horizontal, 12)
             .padding(.bottom, 6)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -1193,18 +1186,7 @@ struct NativeStartScreenBar: View {
 
     private func startBarButton(label: String, icon: String, accent: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .medium))
-                Text(label)
-                    .font(.system(size: 10, weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 7)
-            .foregroundStyle(accent ? Color.accentColor : .primary)
-            .contentShape(Capsule())
+            DockLabel(title: label, symbol: icon, selected: accent)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -1392,17 +1374,6 @@ struct CharacterPortraitSheet: View {
                                 .clipped()
                         }
                         ZStack {
-                            if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
-                                Image(uiImage: bgImg)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .blur(radius: 14)
-                                    .opacity(0.55)
-                                    .overlay(Color.black.opacity(0.36))
-                                    .clipped()
-                            } else {
-                                Color.black.opacity(0.45)
-                            }
                             if let img = hud.portraitImage {
                                 Image(uiImage: img)
                                     .interpolation(.none)
@@ -1432,6 +1403,19 @@ struct CharacterPortraitSheet: View {
                             }
                         }
                         .frame(maxWidth: .infinity, minHeight: 320, maxHeight: 320)
+                        .background {
+                            if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
+                                Image(uiImage: bgImg)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .blur(radius: 14)
+                                    .opacity(0.55)
+                                    .overlay(Color.black.opacity(0.36))
+                                    .clipped()
+                            } else {
+                                Color.black.opacity(0.45)
+                            }
+                        }
                         .clipped()
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))

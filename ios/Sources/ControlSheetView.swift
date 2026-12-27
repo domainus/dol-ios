@@ -16,7 +16,6 @@ struct ControlSheetView: View {
     let onPullCloudSync: () async -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Namespace private var tabBarNamespace
     @State private var selectedTab = 0
     @State private var showingModImporter = false
     @State private var importError: String?
@@ -40,7 +39,7 @@ struct ControlSheetView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                sectionTabBar
+                sectionButtons(["Mods", "Browse", "Saves", "Display"], selection: $selectedTab)
                     .padding(.horizontal)
                     .padding(.vertical, 10)
 
@@ -80,20 +79,21 @@ struct ControlSheetView: View {
                     }
                 }
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("DoL Manager")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Reload") {
+                    Button {
                         onReload()
                         dismiss()
+                    } label: {
+                        Label("Reload Game", systemImage: "arrow.clockwise")
+                            .labelStyle(.iconOnly)
                     }
-                    .fontWeight(modStore.pendingReload ? .semibold : .regular)
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") {
-                        dismiss()
-                    }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
                 }
             }
             .alert("Error", isPresented: Binding(
@@ -122,42 +122,34 @@ struct ControlSheetView: View {
         }
     }
 
-    private var sectionTabBar: some View {
-        let tabs: [(Int, String)] = [
-            (0, "Mods"),
-            (1, "Browse"),
-            (2, "Saves"),
-            (3, "Display"),
-        ]
-        return HStack(spacing: 2) {
-            ForEach(tabs, id: \.0) { index, title in
-                let isSelected = selectedTab == index
+    // Direct buttons keep Browse and Saves responsive on the first tap.
+    private func sectionButtons(_ titles: [String], selection: Binding<Int>) -> some View {
+        HStack(spacing: 0) {
+            ForEach(titles.indices, id: \.self) { index in
+                let selected = selection.wrappedValue == index
                 Button {
-                    guard selectedTab != index else { return }
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        selectedTab = index
-                    }
+                    selection.wrappedValue = index
                 } label: {
-                    Text(title)
-                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .primary : .secondary)
+                    Text(titles[index])
+                        .font(.subheadline.weight(selected ? .semibold : .regular))
                         .lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background {
-                            if isSelected {
+                            if selected {
                                 Capsule()
-                                    .fill(Color(.systemBackground).opacity(0.92))
-                                    .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
-                                    .matchedGeometryEffect(id: "activeSectionTab", in: tabBarNamespace)
+                                    .fill(Color(.secondarySystemGroupedBackground))
+                                    .shadow(color: .black.opacity(0.10), radius: 2, y: 1)
                             }
                         }
-                        .contentShape(Capsule())
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(3)
-        .liquidGlassCapsule(interactive: true)
+        .background(Color(.tertiarySystemFill), in: Capsule())
     }
 
     // MARK: - Mods Tab (Profiles, Updates, Disk Overlay, Manual Import)
@@ -364,7 +356,7 @@ struct ControlSheetView: View {
                 Button {
                     selectedTab = 1
                 } label: {
-                    Label("Browse & Install Mods (1-Tap)", systemImage: "sparkles.rectangle.stack.fill")
+                    Label("Browse Mods", systemImage: "sparkles.rectangle.stack.fill")
                         .fontWeight(.medium)
                 }
 
@@ -538,7 +530,7 @@ struct ControlSheetView: View {
                     Button {
                         Task { await createNewICloudSyncFile() }
                     } label: {
-                        Label("Create iCloud Sync File (Recommended)", systemImage: "icloud.and.arrow.up.fill")
+                        Label("Create iCloud Sync File", systemImage: "icloud.and.arrow.up.fill")
                             .fontWeight(.semibold)
                     }
 
@@ -606,7 +598,7 @@ struct ControlSheetView: View {
             } header: {
                 Text("iCloud Drive Sync")
             } footer: {
-                Text("Recommended: Tap “Create iCloud Sync File” on your first device and save DoL-iCloud-Sync.json anywhere in iCloud Drive. On your second device (iPad/iPhone), tap “Link Existing iCloud Sync File” and select that same file. Works on all iOS versions with zero paid entitlements.")
+                Text("Create a sync file in iCloud Drive. On your other devices, link the same file.")
             }
 
             // Feature #4: In-Game Save Slot Inspector
@@ -873,8 +865,8 @@ struct ControlSheetView: View {
     private var displayAndLogsTab: some View {
         List {
             Section {
-                Toggle("Apple Native HUD & Sidebar", isOn: $displaySettings.nativeUIEnabled)
-                Toggle("Apple Native Theme (HIG Styling)", isOn: $displaySettings.appleThemeEnabled)
+                Toggle("Native HUD and Sidebar", isOn: $displaySettings.nativeUIEnabled)
+                Toggle("Use iOS Theme", isOn: $displaySettings.appleThemeEnabled)
 
                 if displaySettings.appleThemeEnabled {
                     Picker("Appearance", selection: $displaySettings.themeAppearance) {
@@ -892,20 +884,20 @@ struct ControlSheetView: View {
 
                 Toggle("Subtle Tap Haptics", isOn: $displaySettings.tapHapticsEnabled)
             } header: {
-                Text("Apple Native Interface")
+                Text("Interface")
             } footer: {
-                Text("Native HUD mirrors live SugarCube stats, character portrait, and mod-injected buttons into SwiftUI while keeping the full DOM active underneath for 100% mod compatibility. Toggle off anytime for Classic Web UI.")
+                Text("Turn off the native HUD to use the classic game sidebar.")
             }
 
             Section {
-                Toggle("Ambient Atmosphere (Time, Weather & Danger)", isOn: $displaySettings.ambientAtmosphereEnabled)
-                Toggle("Contextual Core Haptics (Combat & Events)", isOn: $displaySettings.contextualHapticsEnabled)
-                Toggle("Procedural Ambient Soundscape", isOn: $displaySettings.ambientSoundscapeEnabled)
+                Toggle("Weather and Lighting", isOn: $displaySettings.ambientAtmosphereEnabled)
+                Toggle("Event Haptics", isOn: $displaySettings.contextualHapticsEnabled)
+                Toggle("Ambient Sounds", isOn: $displaySettings.ambientSoundscapeEnabled)
 
                 if displaySettings.ambientSoundscapeEnabled {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("Soundscape Volume")
+                            Text("Volume")
                             Spacer()
                             Text("\(Int(round(displaySettings.ambientSoundscapeVolume * 100)))%")
                                 .foregroundStyle(.secondary)
@@ -915,17 +907,17 @@ struct ControlSheetView: View {
                     }
                 }
 
-                Toggle("Immersive Reading Mode (Auto-Fade HUD)", isOn: $displaySettings.immersiveReadingMode)
+                Toggle("Fade Controls While Reading", isOn: $displaySettings.immersiveReadingMode)
                 Toggle("Smooth Passage Transitions", isOn: $displaySettings.passageTransitionsEnabled)
-                Toggle("Live Mini-Portrait in Top Pill", isOn: $displaySettings.miniPortraitInTopBar)
-                Toggle("Floating PiP Character Card (iPhone)", isOn: $displaySettings.floatingCharacterPiPEnabled)
-                Toggle("Live Animated Portrait (Blinking & Motion)", isOn: $displaySettings.liveAnimatedPortraitEnabled)
-                Toggle("Character Change Alerts (Outfit & State)", isOn: $displaySettings.characterChangeAlertsEnabled)
-                Toggle("Scenic Location Backdrop", isOn: $displaySettings.scenicBackdropEnabled)
+                Toggle("Portrait in Status Bar", isOn: $displaySettings.miniPortraitInTopBar)
+                Toggle("Floating Portrait (iPhone)", isOn: $displaySettings.floatingCharacterPiPEnabled)
+                Toggle("Animated Portrait", isOn: $displaySettings.liveAnimatedPortraitEnabled)
+                Toggle("Character Change Alerts", isOn: $displaySettings.characterChangeAlertsEnabled)
+                Toggle("Scenic Background", isOn: $displaySettings.scenicBackdropEnabled)
             } header: {
                 Text("Immersion")
             } footer: {
-                Text("Ambient soundscape synthesizes rain, wind, surf, and subtle stress heartbeats natively with zero extra audio files, respects the silent switch, and mixes cleanly with your music. Live Animated Portrait streams only while your character is visible to save battery.")
+                Text("Ambient sounds follow Silent Mode and mix with your music. Portraits animate only while visible.")
             }
 
             Section {
@@ -951,7 +943,7 @@ struct ControlSheetView: View {
 
                 Toggle("iPad Comfortable Reading Width", isOn: $displaySettings.iPadReadingLayout)
                 Toggle("Keep Screen Awake", isOn: $displaySettings.keepScreenAwake)
-                Toggle("Auto-Open Share Sheet on Save Export", isOn: $displaySettings.autoShareExports)
+                Toggle("Share After Export", isOn: $displaySettings.autoShareExports)
             } header: {
                 Text("Display & Scaling")
             }
@@ -1021,25 +1013,7 @@ struct ControlSheetView: View {
             }
 
             Section {
-                HStack(spacing: 4) {
-                    ForEach([(0, "All"), (1, "Warn/Err"), (2, "ModLoader")], id: \.0) { idx, label in
-                        Button {
-                            logFilter = idx
-                        } label: {
-                            Text(label)
-                                .font(.caption.weight(logFilter == idx ? .semibold : .medium))
-                                .foregroundStyle(logFilter == idx ? .white : .primary)
-                                .frame(maxWidth: .infinity, minHeight: 28)
-                                .background(
-                                    logFilter == idx ? Color.accentColor : Color.secondary.opacity(0.14),
-                                    in: Capsule()
-                                )
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 2)
+                sectionButtons(["All", "Issues", "ModLoader"], selection: $logFilter)
 
                 let visibleLogs = filteredLogs
                 if visibleLogs.isEmpty {

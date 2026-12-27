@@ -342,7 +342,7 @@ final class GameHUDState: ObservableObject {
         }
     }
 
-    /// Fast path for live animated sprite frames (~3.3 fps while portrait is visible) decoded off the main thread.
+    /// Fast path for live animated sprite frames (while the portrait is visible) decoded off the main thread.
     func updateAnimatedPortraitFrame(_ dataURL: String) {
         guard !dataURL.isEmpty else { return }
         let h = dataURL.hashValue

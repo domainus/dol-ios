@@ -88,6 +88,7 @@ struct ContentView: View {
                             modStore: modStore,
                             cloudSync: cloudSync,
                             catalog: catalog,
+                            compactSidebar: safeSize.height < 820,
                             scenicBackdropEnabled: displaySettings.scenicBackdropEnabled,
                             showChangeAlerts: displaySettings.characterChangeAlertsEnabled,
                             onClickDOMButton: { btn in

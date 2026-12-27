@@ -60,90 +60,75 @@ struct ModBrowserView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if modStore.pendingReload {
-                    Button {
-                        onReload()
-                    } label: {
-                        HStack {
-                            Image(systemName: "arrow.clockwise.circle.fill")
-                            Text("Reload Game to Activate Installed Mods")
-                                .fontWeight(.semibold)
-                            Spacer()
-                        }
-                        .padding(12)
-                        .background(Color.accentColor.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                // Search + Install from URL / GitHub
                 HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                        TextField("Search mods...", text: $searchText)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !searchText.isEmpty {
-                            Button {
-                                searchText = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search mods or authors", text: $searchText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                    if !searchText.isEmpty {
+                        Button { searchText = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("Clear search")
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                }
+                .padding(.leading, 14)
+                .frame(minHeight: 44)
+                .background(Color(.tertiarySystemFill), in: Capsule())
 
-                    Button {
-                        showingURLSheet = true
-                    } label: {
-                        Label("URL / GitHub", systemImage: "link.badge.plus")
-                            .font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                if modStore.pendingReload {
+                    Button(action: onReload) {
+                        Label("Reload to Apply Changes", systemImage: "arrow.clockwise")
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
 
-                // Category chips + English + Installed filter
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        Toggle(englishOnly ? "EN (\(catalog.items.filter(\.supportsEnglish).count))" : "All (\(catalog.items.count))", isOn: $englishOnly)
-                            .toggleStyle(.button)
-                            .controlSize(.mini)
-
-                        if installedCatalogCount > 0 {
-                            Toggle("Installed (\(installedCatalogCount))", isOn: $installedOnly)
-                                .toggleStyle(.button)
-                                .controlSize(.mini)
-                        }
-
-                        ForEach(categories, id: \.self) { cat in
-                            Button(cat) {
-                                selectedCategory = cat
+                HStack(spacing: 12) {
+                    Menu {
+                        Picker("Category", selection: $selectedCategory) {
+                            ForEach(categories, id: \.self) { category in
+                                Text(category).tag(category)
                             }
-                            .font(.caption.weight(selectedCategory == cat ? .semibold : .regular))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(
-                                selectedCategory == cat
-                                    ? Color.accentColor
-                                    : Color(.secondarySystemGroupedBackground),
-                                in: Capsule()
-                            )
-                            .foregroundStyle(selectedCategory == cat ? .white : .primary)
                         }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label(selectedCategory == "All" ? "All Categories" : selectedCategory,
+                              systemImage: "square.grid.2x2")
+                            .lineLimit(1)
+                            .frame(minHeight: 44)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Menu {
+                        Toggle("English Support", isOn: $englishOnly)
+                        Toggle("Installed (\(installedCatalogCount))", isOn: $installedOnly)
+                        if englishOnly || installedOnly || selectedCategory != "All" {
+                            Divider()
+                            Button("Reset Filters") {
+                                selectedCategory = "All"
+                                installedOnly = false
+                                englishOnly = false
+                            }
+                        }
+                    } label: {
+                        Label("Filters", systemImage: englishOnly || installedOnly
+                              ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 44, height: 44)
+                    }
+                    Button { showingURLSheet = true } label: {
+                        Label("Install from URL or GitHub", systemImage: "plus")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 44, height: 44)
                     }
                 }
+                .font(.body.weight(.medium))
 
                 if let err = catalog.catalogError {
                     Text(err)
@@ -227,24 +212,11 @@ struct ModBrowserView: View {
                             .foregroundStyle(.primary)
                             .multilineTextAlignment(.leading)
                             .lineLimit(2)
-                        HStack(spacing: 6) {
-                            Text(item.author)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text("•")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(item.category)
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.16), in: Capsule())
-                            ForEach(item.languages, id: \.self) { lang in
-                                Text(lang.uppercased())
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        Text(([item.author, item.category] + item.languages.map { $0.uppercased() })
+                            .filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -295,7 +267,7 @@ struct ModBrowserView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(item.summary)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -327,7 +299,7 @@ struct ModBrowserView: View {
                     }
 
                     HStack(spacing: 4) {
-                        Text("Details, README & screenshots")
+                        Text("View Details")
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.tint)
                         Image(systemName: "chevron.right")
@@ -342,9 +314,9 @@ struct ModBrowserView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
