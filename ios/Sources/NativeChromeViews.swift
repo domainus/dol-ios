@@ -148,6 +148,9 @@ private struct StatGaugeRow: View {
             }
             .frame(height: 6)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(stat.label)
+        .accessibilityValue("\(Int(round(stat.fraction * 100))) percent")
     }
 }
 
@@ -211,6 +214,8 @@ struct NativeIPadSidebarView: View {
     let onHistoryForward: () -> Void
     let onToggleErrorReporter: () -> Void
     let onInspectPortrait: () -> Void
+    let onQuickSave: () -> Void
+    let onQuickLoad: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -313,6 +318,8 @@ struct NativeIPadSidebarView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Character portrait and weather skybox")
+                        .accessibilityHint("Double-tap to inspect full size")
 
                         HStack(alignment: .center, spacing: 8) {
                             VStack(alignment: .leading, spacing: 3) {
@@ -345,6 +352,30 @@ struct NativeIPadSidebarView: View {
                         }
 
                         EnvironmentAndInventoryPills(hud: hud)
+
+                        HStack(spacing: 8) {
+                            Button(action: onQuickSave) {
+                                Label("Quick Save", systemImage: "bolt.circle.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                            }
+                            .buttonStyle(.plain)
+                            .liquidGlassCapsule(interactive: true)
+                            .accessibilityHint("Saves a dedicated quick snapshot without overwriting manual slots")
+
+                            Button(action: onQuickLoad) {
+                                Label("Quick Load", systemImage: "arrow.counterclockwise.circle.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                            }
+                            .buttonStyle(.plain)
+                            .liquidGlassCapsule(interactive: true)
+                            .opacity(hud.hasQuickSave ? 1.0 : 0.35)
+                            .disabled(!hud.hasQuickSave)
+                            .accessibilityValue(hud.hasQuickSave ? hud.quickSaveLabel : "None")
+                        }
                     }
                     .padding(12)
                     .liquidGlassCard(cornerRadius: 18)
@@ -529,6 +560,8 @@ struct NativeIPhoneTopBar: View {
     let onHistoryForward: () -> Void
     let onToggleErrorReporter: () -> Void
     let onInspectPortrait: () -> Void
+    let onQuickSave: () -> Void
+    let onQuickLoad: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -603,6 +636,10 @@ struct NativeIPhoneTopBar: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, isCompactHeight ? 6 : 9)
                     .liquidGlassCapsule(interactive: true)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(hud.timeText), \(hud.location), \(hud.formattedMoney)\(hud.weatherSummary.isEmpty ? "" : ", \(hud.weatherSummary)")")
+                    .accessibilityHint(isExpanded ? "Double-tap to collapse status drawer" : "Double-tap to expand character and stats")
 
                     if hud.errorCount > 0 {
                         Button(action: onToggleErrorReporter) {
@@ -692,6 +729,8 @@ struct NativeIPhoneTopBar: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Character portrait and weather skybox")
+                                .accessibilityHint("Double-tap to inspect full size")
 
                                 VStack(spacing: 6) {
                                     ForEach(hud.stats) { stat in
@@ -721,22 +760,31 @@ struct NativeIPhoneTopBar: View {
                             }
 
                             HStack(spacing: 8) {
-                                if !hud.dateText.isEmpty {
-                                    Text(hud.dateText)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                Button(action: onQuickSave) {
+                                    Label("Quick Save", systemImage: "bolt.circle.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
                                 }
-                                if !hud.weatherSummary.isEmpty {
-                                    Label(hud.weatherSummary, systemImage: hud.weatherSymbol)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                .buttonStyle(.plain)
+                                .liquidGlassCapsule(interactive: true)
+
+                                Button(action: onQuickLoad) {
+                                    Label("Quick Load", systemImage: "arrow.counterclockwise.circle.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
                                 }
-                                Spacer()
+                                .buttonStyle(.plain)
+                                .liquidGlassCapsule(interactive: true)
+                                .opacity(hud.hasQuickSave ? 1.0 : 0.35)
+                                .disabled(!hud.hasQuickSave)
+
                                 Button(action: onHistoryBack) {
                                     Label("Undo", systemImage: "arrow.uturn.backward")
                                         .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
                                 }
                                 .buttonStyle(.plain)
                                 .liquidGlassCapsule(interactive: true)
@@ -751,6 +799,21 @@ struct NativeIPhoneTopBar: View {
                                     }
                                     .buttonStyle(.plain)
                                     .liquidGlassCircle(interactive: true)
+                                    .accessibilityLabel("Step Forward")
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                if !hud.dateText.isEmpty {
+                                    Text(hud.dateText)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if !hud.weatherSummary.isEmpty {
+                                    Label(hud.weatherSummary, systemImage: hud.weatherSymbol)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -780,6 +843,8 @@ struct NativeIPhoneBottomBar: View {
     let onHistoryBack: () -> Void
     let onHistoryForward: () -> Void
     let onToggleErrorReporter: () -> Void
+    let onQuickSave: () -> Void
+    let onQuickLoad: () -> Void
 
     private let primaryKeys = ["characteristics", "social", "journal", "saves"]
 
@@ -811,7 +876,17 @@ struct NativeIPhoneBottomBar: View {
                             }
                         }
 
-                        Section("History") {
+                        Section("Quick Save & History") {
+                            Button(action: onQuickSave) {
+                                Label("Quick Save", systemImage: "bolt.circle.fill")
+                            }
+
+                            if hud.hasQuickSave {
+                                Button(action: onQuickLoad) {
+                                    Label("Quick Load (\(hud.quickSaveLabel))", systemImage: "arrow.counterclockwise.circle.fill")
+                                }
+                            }
+
                             Button(action: onHistoryBack) {
                                 Label("Undo Last Step", systemImage: "arrow.uturn.backward")
                             }
@@ -897,6 +972,7 @@ struct NativeIPhoneBottomBar: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, isCompactHeight ? 2 : 6)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
     }
 
@@ -925,6 +1001,8 @@ struct NativeIPhoneBottomBar: View {
         }
         .buttonStyle(.plain)
         .disabled(matched == nil)
+        .accessibilityLabel(matched?.label ?? fallbackLabel)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 

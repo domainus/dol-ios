@@ -112,6 +112,54 @@ final class WebViewBridge: ObservableObject {
         webView.evaluateJavaScript("window.__dolToggleErrorReporter && window.__dolToggleErrorReporter();", completionHandler: nil)
     }
 
+    func quickSave() async -> Result<String, Error> {
+        guard let webView else {
+            return .failure(NSError(domain: "DoLQuickSave", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Game view is not ready yet."
+            ]))
+        }
+        do {
+            let res = try await webView.callAsyncJavaScript(
+                "return window.__dolQuickSave ? window.__dolQuickSave() : '';",
+                arguments: [:],
+                in: nil,
+                contentWorld: .page
+            )
+            if let label = res as? String, !label.isEmpty {
+                return .success(label)
+            }
+            return .failure(NSError(domain: "DoLQuickSave", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Quick Save is unavailable in this passage."
+            ]))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    func quickLoad() async -> Result<Void, Error> {
+        guard let webView else {
+            return .failure(NSError(domain: "DoLQuickSave", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Game view is not ready yet."
+            ]))
+        }
+        do {
+            let res = try await webView.callAsyncJavaScript(
+                "return window.__dolQuickLoad ? window.__dolQuickLoad() : false;",
+                arguments: [:],
+                in: nil,
+                contentWorld: .page
+            )
+            if let ok = res as? Bool, ok {
+                return .success(())
+            }
+            return .failure(NSError(domain: "DoLQuickSave", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "No Quick Save found or restore failed."
+            ]))
+        } catch {
+            return .failure(error)
+        }
+    }
+
     func inspectSaveSlots() async -> [InGameSaveSlot] {
         guard let webView else { return [] }
         do {
@@ -1702,6 +1750,68 @@ struct WebViewContainer: UIViewRepresentable {
         return false;
       };
 
+      var QUICK_SAVE_KEY = 'dol.ios.quicksave.v1';
+      var QUICK_SAVE_META_KEY = 'dol.ios.quicksave.meta.v1';
+
+      window.__dolQuickSave = function() {
+        try {
+          var SC = window.SugarCube;
+          if (!SC || !SC.Save || typeof SC.Save.serialize !== 'function') return '';
+          var raw = SC.Save.serialize();
+          if (!raw || typeof raw !== 'string') return '';
+          var passage = (SC.State && SC.State.passage) ? String(SC.State.passage) : 'Game';
+          var timeLabel = '';
+          if (window.Time && typeof window.Time.hour === 'number') {
+            var dayShort = window.Time.weekDayName ? String(window.Time.weekDayName).slice(0, 3) : '';
+            timeLabel = (dayShort ? dayShort + ' ' : '') + pad2(window.Time.hour) + ':' + pad2(window.Time.minute || 0);
+          }
+          var label = timeLabel ? (timeLabel + ' • ' + passage) : passage;
+          localStorage.setItem(QUICK_SAVE_KEY, raw);
+          localStorage.setItem(QUICK_SAVE_META_KEY, JSON.stringify({
+            label: label,
+            savedAt: Date.now()
+          }));
+          window.__dolScheduleHUD && window.__dolScheduleHUD(80, false);
+          return label;
+        } catch (err) {
+          postLog('warn', ['Quick Save failed:', err]);
+          return '';
+        }
+      };
+
+      window.__dolQuickLoad = function() {
+        try {
+          var SC = window.SugarCube;
+          if (!SC || !SC.Save || typeof SC.Save.deserialize !== 'function') return false;
+          var raw = localStorage.getItem(QUICK_SAVE_KEY);
+          if (!raw) return false;
+          SC.Save.deserialize(raw);
+          if (SC.Engine && typeof SC.Engine.show === 'function') {
+            SC.Engine.show();
+          }
+          window.__dolScheduleHUD && window.__dolScheduleHUD(200, true);
+          return true;
+        } catch (err) {
+          postLog('warn', ['Quick Load failed:', err]);
+          return false;
+        }
+      };
+
+      function readQuickSaveMeta() {
+        try {
+          var hasData = !!localStorage.getItem(QUICK_SAVE_KEY);
+          if (!hasData) return { exists: false, label: '' };
+          var rawMeta = localStorage.getItem(QUICK_SAVE_META_KEY);
+          if (rawMeta) {
+            var parsed = JSON.parse(rawMeta);
+            if (parsed && parsed.label) return { exists: true, label: String(parsed.label) };
+          }
+          return { exists: true, label: 'Saved' };
+        } catch (_) {
+          return { exists: false, label: '' };
+        }
+      }
+
       function emitHUDNow(forcePortrait) {
         try {
           var SC = window.SugarCube;
@@ -1770,6 +1880,7 @@ struct WebViewContainer: UIViewRepresentable {
           var combatFx = isInGame ? readCombatEffects(V) : [];
           var backBtn = document.getElementById('history-backward');
           var fwdBtn = document.getElementById('history-forward');
+          var qsMeta = readQuickSaveMeta();
           var errCount = (window.Errors && Array.isArray(window.Errors.log)) ? window.Errors.log.length : 0;
 
           var payload = {
@@ -1793,6 +1904,8 @@ struct WebViewContainer: UIViewRepresentable {
             condomCount: (V && typeof V.condoms === 'number' && isFinite(V.condoms)) ? Math.max(0, Math.round(V.condoms)) : 0,
             canGoBack: !!(backBtn && !backBtn.disabled),
             canGoForward: !!(fwdBtn && !fwdBtn.disabled),
+            hasQuickSave: qsMeta.exists,
+            quickSaveLabel: qsMeta.label,
             errorCount: errCount,
             moneyPence: (V && typeof V.money === 'number' && isFinite(V.money)) ? Math.round(V.money) : 0,
             hasActiveOverlay: hasOverlay,

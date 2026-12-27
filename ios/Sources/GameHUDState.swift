@@ -72,6 +72,8 @@ struct RawHUDPayload: Codable {
     let condomCount: Int?
     let canGoBack: Bool?
     let canGoForward: Bool?
+    let hasQuickSave: Bool?
+    let quickSaveLabel: String?
     let errorCount: Int?
     let moneyPence: Int
     let hasActiveOverlay: Bool
@@ -103,6 +105,8 @@ final class GameHUDState: ObservableObject {
     @Published private(set) var condomCount: Int = 0
     @Published private(set) var canGoBack: Bool = false
     @Published private(set) var canGoForward: Bool = false
+    @Published private(set) var hasQuickSave: Bool = false
+    @Published private(set) var quickSaveLabel: String = ""
     @Published private(set) var errorCount: Int = 0
     @Published private(set) var moneyPence: Int = 0
     @Published private(set) var hasActiveOverlay: Bool = false
@@ -176,6 +180,8 @@ final class GameHUDState: ObservableObject {
         condomCount = payload.condomCount ?? 0
         canGoBack = payload.canGoBack ?? false
         canGoForward = payload.canGoForward ?? false
+        hasQuickSave = payload.hasQuickSave ?? false
+        quickSaveLabel = payload.quickSaveLabel ?? ""
         errorCount = payload.errorCount ?? 0
         moneyPence = payload.moneyPence
         hasActiveOverlay = payload.hasActiveOverlay
@@ -231,6 +237,8 @@ final class GameHUDState: ObservableObject {
         condomCount = 0
         canGoBack = false
         canGoForward = false
+        hasQuickSave = false
+        quickSaveLabel = ""
         errorCount = 0
         stats = []
         coreButtons = []

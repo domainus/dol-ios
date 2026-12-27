@@ -42,6 +42,7 @@ struct ContentView: View {
     @State private var iPhoneStatsExpanded = false
     @State private var iPadSidebarVisible = true
     @State private var showingPortraitSheet = false
+    @State private var confirmQuickLoad = false
 
     private var useNativeInGameChrome: Bool {
         displaySettings.nativeUIEnabled && hudState.isInGame
@@ -104,6 +105,12 @@ struct ContentView: View {
                             },
                             onInspectPortrait: {
                                 showingPortraitSheet = true
+                            },
+                            onQuickSave: {
+                                Task { await performQuickSave() }
+                            },
+                            onQuickLoad: {
+                                confirmQuickLoad = true
                             }
                         )
                         Divider()
@@ -173,6 +180,12 @@ struct ContentView: View {
                                     },
                                     onInspectPortrait: {
                                         showingPortraitSheet = true
+                                    },
+                                    onQuickSave: {
+                                        Task { await performQuickSave() }
+                                    },
+                                    onQuickLoad: {
+                                        confirmQuickLoad = true
                                     }
                                 )
                                 Spacer(minLength: 0)
@@ -203,6 +216,12 @@ struct ContentView: View {
                                     },
                                     onToggleErrorReporter: {
                                         webBridge.toggleErrorReporter()
+                                    },
+                                    onQuickSave: {
+                                        Task { await performQuickSave() }
+                                    },
+                                    onQuickLoad: {
+                                        confirmQuickLoad = true
                                     }
                                 )
                             }
@@ -421,6 +440,15 @@ struct ContentView: View {
                 CharacterPortraitSheet(hud: hudState)
                     .presentationDetents([.medium, .large])
             }
+            .confirmationDialog("Load Quick Save?", isPresented: $confirmQuickLoad) {
+                Button("Load Quick Save", role: .destructive) {
+                    Task { await performQuickLoad() }
+                }
+            } message: {
+                Text(hudState.quickSaveLabel.isEmpty
+                    ? "Restore your dedicated Quick Save snapshot?"
+                    : "Restore Quick Save from \(hudState.quickSaveLabel)? Unsaved progress since then will be replaced.")
+            }
         }
         .preferredColorScheme(displaySettings.appleThemeEnabled ? displaySettings.themeAppearance.preferredColorScheme : .dark)
         .onChange(of: hudState.passageTitle) { _ in
@@ -455,6 +483,31 @@ struct ContentView: View {
         modStore.statusBanner = nil
         iPhoneStatsExpanded = false
         reloadToken = UUID()
+    }
+
+    private func performQuickSave() async {
+        let res = await webBridge.quickSave()
+        switch res {
+        case .success(let label):
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            modStore.statusBanner = "Quick Saved (\(label))"
+        case .failure(let err):
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            modStore.statusBanner = err.localizedDescription
+        }
+    }
+
+    private func performQuickLoad() async {
+        let res = await webBridge.quickLoad()
+        switch res {
+        case .success:
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            iPhoneStatsExpanded = false
+            modStore.statusBanner = "Quick Save loaded"
+        case .failure(let err):
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            modStore.statusBanner = err.localizedDescription
+        }
     }
 
     private func pushToCloud(force: Bool) async {

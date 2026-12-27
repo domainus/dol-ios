@@ -25,6 +25,7 @@ struct ControlSheetView: View {
     @State private var confirmClearOverlay = false
     @State private var confirmRestoreCloud = false
     @State private var logFilter = 0
+    @State private var copiedLogsRecently = false
 
     // Feature #1: Mod Profiles
     @State private var showingNewProfilePrompt = false
@@ -1008,9 +1009,20 @@ struct ControlSheetView: View {
                     }
                 }
             } header: {
-                HStack {
+                HStack(spacing: 12) {
                     Text("Console & ModLoader Logs")
                     Spacer()
+                    if !filteredLogs.isEmpty {
+                        Button(copiedLogsRecently ? "Copied" : "Copy") {
+                            UIPasteboard.general.string = filteredLogs.joined(separator: "\n")
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            copiedLogsRecently = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                                copiedLogsRecently = false
+                            }
+                        }
+                        .font(.caption)
+                    }
                     if !logStore.entries.isEmpty {
                         Button("Clear") {
                             logStore.clear()
