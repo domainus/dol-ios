@@ -1453,11 +1453,11 @@ struct WebViewContainer: UIViewRepresentable {
           '  max-width: 100% !important;',
           '}',
           '@keyframes dolPassageFadeIn {',
-          '  from { opacity: 0.08; transform: translateY(5px); }',
-          '  to { opacity: 1; transform: translateY(0); }',
+          '  from { opacity: 0.12; transform: translateY(4px); }',
+          '  to { opacity: 1; transform: none; }',
           '}',
           'html.dol-ios-passage-transitions #passages .passage {',
-          '  animation: dolPassageFadeIn 170ms cubic-bezier(0.22, 1, 0.36, 1) both;',
+          '  animation: dolPassageFadeIn 160ms cubic-bezier(0.22, 1, 0.36, 1);',
           '}'
         ].join('\\n');
 
@@ -1757,19 +1757,32 @@ struct WebViewContainer: UIViewRepresentable {
             { key: 'under_upper', label: 'Under Top', wetKey: 'underupperwet' },
             { key: 'under_lower', label: 'Underwear', wetKey: 'underlowerwet' },
             { key: 'hands', label: 'Hands', wetKey: null },
+            { key: 'handheld', label: 'Handheld', wetKey: null },
             { key: 'legs', label: 'Legs', wetKey: null },
             { key: 'feet', label: 'Shoes', wetKey: null }
           ];
+          var seenSlots = {};
+          for (var s = 0; s < slotSpecs.length; s++) { seenSlots[slotSpecs[s].key] = true; }
+          // Include any extra clothing/accessory slots added by mods
+          var allWornKeys = Object.keys(V.worn);
+          for (var m = 0; m < allWornKeys.length; m++) {
+            var k = allWornKeys[m];
+            if (!seenSlots[k] && k !== 'genitals') {
+              var pretty = k.replace(/_/g, ' ');
+              pretty = pretty.charAt(0).toUpperCase() + pretty.slice(1);
+              slotSpecs.push({ key: k, label: pretty, wetKey: null });
+            }
+          }
           for (var i = 0; i < slotSpecs.length; i++) {
             var sp = slotSpecs[i];
             var item = V.worn[sp.key];
-            if (!item || !item.name || item.name === 'naked') continue;
+            if (!item || typeof item !== 'object' || !item.name || item.name === 'naked') continue;
             var maxInt = (typeof item.integrity_max === 'number' && item.integrity_max > 0) ? item.integrity_max : 100;
             var curInt = (typeof item.integrity === 'number' && isFinite(item.integrity)) ? item.integrity : maxInt;
             var integrityFrac = Math.min(1, Math.max(0, curInt / maxInt));
             var wetVal = (sp.wetKey && typeof V[sp.wetKey] === 'number' && isFinite(V[sp.wetKey])) ? V[sp.wetKey] : 0;
             var wetFrac = Math.min(1, Math.max(0, wetVal / 200));
-            var colour = (item.colour && item.colour !== 0 && item.colour !== 'custom' && item.colour !== 'none') ? String(item.colour) : '';
+            var colour = (typeof item.colour === 'string' && item.colour && item.colour !== 'custom' && item.colour !== 'none') ? item.colour : '';
             var rawName = String(item.name);
             var fullName = (colour && rawName.toLowerCase().indexOf(colour.toLowerCase()) === -1) ? (colour + ' ' + rawName) : rawName;
             var stateLabel = 'Intact';
