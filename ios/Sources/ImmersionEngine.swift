@@ -186,7 +186,7 @@ final class ContextualHapticsEngine {
         guard let engine else { return }
         do {
             let pattern = try CHHapticPattern(events: events, parameters: [])
-            let player = try engine.makePlayer(withPattern: pattern)
+            let player = try engine.makePlayer(with: pattern)
             try player.start(atTime: 0)
         } catch {
             // Silent fallback if engine is temporarily suspended

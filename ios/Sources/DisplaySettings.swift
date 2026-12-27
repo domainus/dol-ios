@@ -71,6 +71,10 @@ final class DisplaySettings: ObservableObject {
         static let immersiveReadingMode = "dol.immersion.immersiveReadingMode"
         static let passageTransitions = "dol.immersion.passageTransitions"
         static let miniPortraitInTopBar = "dol.immersion.miniPortraitInTopBar"
+        static let floatingCharacterPiP = "dol.immersion.floatingCharacterPiP"
+        static let liveAnimatedPortrait = "dol.immersion.liveAnimatedPortrait"
+        static let characterChangeAlerts = "dol.immersion.characterChangeAlerts"
+        static let scenicBackdrop = "dol.immersion.scenicBackdrop"
     }
 
     /// Layer 2: Native SwiftUI Top/Bottom HUD (iPhone) and Split Sidebar (iPad) with auto-discovered mod buttons
@@ -158,6 +162,22 @@ final class DisplaySettings: ObservableObject {
         didSet { UserDefaults.standard.set(miniPortraitInTopBar, forKey: Keys.miniPortraitInTopBar) }
     }
 
+    @Published var floatingCharacterPiPEnabled: Bool {
+        didSet { UserDefaults.standard.set(floatingCharacterPiPEnabled, forKey: Keys.floatingCharacterPiP) }
+    }
+
+    @Published var liveAnimatedPortraitEnabled: Bool {
+        didSet { UserDefaults.standard.set(liveAnimatedPortraitEnabled, forKey: Keys.liveAnimatedPortrait) }
+    }
+
+    @Published var characterChangeAlertsEnabled: Bool {
+        didSet { UserDefaults.standard.set(characterChangeAlertsEnabled, forKey: Keys.characterChangeAlerts) }
+    }
+
+    @Published var scenicBackdropEnabled: Bool {
+        didSet { UserDefaults.standard.set(scenicBackdropEnabled, forKey: Keys.scenicBackdrop) }
+    }
+
     init() {
         let defaults = UserDefaults.standard
         self.nativeUIEnabled = defaults.object(forKey: Keys.nativeUIEnabled) as? Bool ?? true
@@ -182,6 +202,10 @@ final class DisplaySettings: ObservableObject {
         self.immersiveReadingMode = defaults.object(forKey: Keys.immersiveReadingMode) as? Bool ?? true
         self.passageTransitionsEnabled = defaults.object(forKey: Keys.passageTransitions) as? Bool ?? true
         self.miniPortraitInTopBar = defaults.object(forKey: Keys.miniPortraitInTopBar) as? Bool ?? true
+        self.floatingCharacterPiPEnabled = defaults.object(forKey: Keys.floatingCharacterPiP) as? Bool ?? false
+        self.liveAnimatedPortraitEnabled = defaults.object(forKey: Keys.liveAnimatedPortrait) as? Bool ?? true
+        self.characterChangeAlertsEnabled = defaults.object(forKey: Keys.characterChangeAlerts) as? Bool ?? true
+        self.scenicBackdropEnabled = defaults.object(forKey: Keys.scenicBackdrop) as? Bool ?? true
         UIApplication.shared.isIdleTimerDisabled = awake
     }
 

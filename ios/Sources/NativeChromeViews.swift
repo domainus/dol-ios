@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - iOS 26/27 Liquid Glass Helpers (with iOS 16–18 Material Fallback)
 
@@ -205,6 +206,8 @@ struct NativeIPadSidebarView: View {
     @ObservedObject var cloudSync: CloudSyncManager
     @ObservedObject var catalog: ModCatalogService
     @Environment(\.colorScheme) private var colorScheme
+    let scenicBackdropEnabled: Bool
+    let showChangeAlerts: Bool
     let onClickDOMButton: (MirroredDOMButton) -> Void
     let onCloseOverlay: () -> Void
     let onOpenManager: () -> Void
@@ -288,7 +291,17 @@ struct NativeIPadSidebarView: View {
                                         .clipped()
                                 }
                                 ZStack(alignment: .bottomTrailing) {
-                                    Color.black.opacity(0.28)
+                                    if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
+                                        Image(uiImage: bgImg)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .blur(radius: 10)
+                                            .opacity(0.45)
+                                            .overlay(Color.black.opacity(0.32))
+                                            .clipped()
+                                    } else {
+                                        Color.black.opacity(0.28)
+                                    }
                                     if let img = hud.portraitImage {
                                         Image(uiImage: img)
                                             .interpolation(.none)
@@ -296,6 +309,7 @@ struct NativeIPadSidebarView: View {
                                             .scaledToFit()
                                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                                             .padding(4)
+                                            .animation(.easeInOut(duration: 0.2), value: hud.portraitRevision)
                                     } else {
                                         Image(systemName: "person.crop.square")
                                             .font(.title2)
@@ -352,6 +366,22 @@ struct NativeIPadSidebarView: View {
                         }
 
                         EnvironmentAndInventoryPills(hud: hud)
+
+                        if showChangeAlerts && !hud.activeChangeBadges.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(hud.activeChangeBadges, id: \.self) { badge in
+                                        Label(badge, systemImage: "sparkle")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(Color.accentColor)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                    }
+                                }
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
 
                         HStack(spacing: 8) {
                             Button(action: onQuickSave) {
@@ -556,6 +586,8 @@ struct NativeIPhoneTopBar: View {
     let maxDrawerHeight: CGFloat
     let isCompactHeight: Bool
     let showMiniPortrait: Bool
+    let showChangeAlerts: Bool
+    let scenicBackdropEnabled: Bool
     let isChromeDimmed: Bool
     let onRestoreChrome: () -> Void
     let onCloseOverlay: () -> Void
@@ -704,6 +736,22 @@ struct NativeIPhoneTopBar: View {
                     }
                 }
 
+                // Live Character Change Pills (floats briefly below the top pill on outfit/state shifts)
+                if showChangeAlerts && !isExpanded && !hud.hasActiveOverlay && !hud.activeChangeBadges.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(hud.activeChangeBadges, id: \.self) { badge in
+                            Label(badge, systemImage: "sparkle")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .liquidGlassCapsule(tint: .accentColor)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .animation(.spring(response: 0.3, dampingFraction: 0.8), value: hud.activeChangeBadges)
+                }
+
                 // Floating Liquid Glass Expanded Character + Weather + Stats Card
                 if isExpanded {
                     ScrollView {
@@ -735,7 +783,17 @@ struct NativeIPhoneTopBar: View {
                                                 .clipped()
                                         }
                                         ZStack(alignment: .bottomTrailing) {
-                                            Color.black.opacity(0.32)
+                                            if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
+                                                Image(uiImage: bgImg)
+                                                    .resizable()
+                                                    .scaledToFill()
+                                                    .blur(radius: 9)
+                                                    .opacity(0.45)
+                                                    .overlay(Color.black.opacity(0.32))
+                                                    .clipped()
+                                            } else {
+                                                Color.black.opacity(0.32)
+                                            }
                                             if let img = hud.portraitImage {
                                                 Image(uiImage: img)
                                                     .interpolation(.none)
@@ -743,6 +801,7 @@ struct NativeIPhoneTopBar: View {
                                                     .scaledToFit()
                                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                                                     .padding(2)
+                                                    .animation(.easeInOut(duration: 0.2), value: hud.portraitRevision)
                                             } else {
                                                 Image(systemName: "person.crop.square")
                                                     .font(.title3)
@@ -776,6 +835,22 @@ struct NativeIPhoneTopBar: View {
                             }
 
                             EnvironmentAndInventoryPills(hud: hud)
+
+                        if showChangeAlerts && !hud.activeChangeBadges.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(hud.activeChangeBadges, id: \.self) { badge in
+                                        Label(badge, systemImage: "sparkle")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(Color.accentColor)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                    }
+                                }
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
 
                             if !hud.statusLines.isEmpty {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -1140,10 +1215,164 @@ struct NativeStartScreenBar: View {
     }
 }
 
-// MARK: - Full-Screen Pinch-to-Zoom Character Portrait & Status Sheet
+// MARK: - Floating Picture-in-Picture (PiP) Character Card (iPhone)
+
+struct FloatingCharacterPiPView: View {
+    @ObservedObject var hud: GameHUDState
+    let containerSize: CGSize
+    let scenicBackdropEnabled: Bool
+    let showChangeAlerts: Bool
+    let onInspectPortrait: () -> Void
+
+    // 0: topLeft, 1: topRight, 2: bottomLeft, 3: bottomRight
+    @AppStorage("dol.pip.corner") private var cornerIndex: Int = 3
+    @State private var isTucked: Bool = false
+    @State private var dragOffset: CGSize = .zero
+
+    private let cardWidth: CGFloat = 104
+    private let cardHeight: CGFloat = 132
+
+    private var restingCenter: CGPoint {
+        let marginX: CGFloat = 12 + cardWidth / 2
+        let topY: CGFloat = 68 + cardHeight / 2
+        let bottomY: CGFloat = max(topY, containerSize.height - 88 - cardHeight / 2)
+        let leftX: CGFloat = marginX
+        let rightX: CGFloat = max(leftX, containerSize.width - marginX)
+
+        switch cornerIndex {
+        case 0: return CGPoint(x: leftX, y: topY)
+        case 1: return CGPoint(x: rightX, y: topY)
+        case 2: return CGPoint(x: leftX, y: bottomY)
+        default: return CGPoint(x: rightX, y: bottomY)
+        }
+    }
+
+    private var isLeftSide: Bool {
+        cornerIndex == 0 || cornerIndex == 2
+    }
+
+    var body: some View {
+        let base = restingCenter
+        if isTucked {
+            Button {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    isTucked = false
+                }
+            } label: {
+                Image(systemName: isLeftSide ? "chevron.right" : "chevron.left")
+                    .font(.caption.bold())
+                    .frame(width: 26, height: 48)
+                    .liquidGlassCard(cornerRadius: 12, interactive: true)
+            }
+            .buttonStyle(.plain)
+            .position(
+                x: isLeftSide ? 16 : max(16, containerSize.width - 16),
+                y: base.y
+            )
+            .accessibilityLabel("Show floating character preview")
+        } else {
+            VStack(spacing: 4) {
+                Button(action: onInspectPortrait) {
+                    HStack(spacing: 0) {
+                        if let sky = hud.weatherImage {
+                            Image(uiImage: sky)
+                                .interpolation(.none)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 22, height: cardHeight)
+                                .clipped()
+                        }
+                        ZStack(alignment: .topTrailing) {
+                            if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
+                                Image(uiImage: bgImg)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .blur(radius: 8)
+                                    .opacity(0.45)
+                                    .overlay(Color.black.opacity(0.32))
+                                    .clipped()
+                            } else {
+                                Color.black.opacity(0.36)
+                            }
+                            if let img = hud.portraitImage {
+                                Image(uiImage: img)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .padding(2)
+                                    .animation(.easeInOut(duration: 0.2), value: hud.portraitRevision)
+                            } else {
+                                Image(systemName: "person.crop.square")
+                                    .font(.title3)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                            if hud.inCombat {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 8, height: 8)
+                                    .padding(6)
+                            }
+                        }
+                        .frame(width: hud.weatherImage != nil ? cardWidth - 22 : cardWidth, height: cardHeight)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .liquidGlassCard(cornerRadius: 16, interactive: true, tint: hud.inCombat ? .red : nil)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Live floating character portrait")
+                .accessibilityHint("Tap to inspect full lookbook, or drag to another corner or off-screen to tuck away")
+
+                if showChangeAlerts, let first = hud.activeChangeBadges.first {
+                    Text(first)
+                        .font(.system(size: 9, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .liquidGlassCapsule(tint: .accentColor)
+                        .transition(.opacity)
+                }
+            }
+            .position(
+                x: min(max(cardWidth / 2, base.x + dragOffset.width), max(cardWidth / 2, containerSize.width - cardWidth / 2)),
+                y: min(max(64 + cardHeight / 2, base.y + dragOffset.height), max(64 + cardHeight / 2, containerSize.height - 84 - cardHeight / 2))
+            )
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { value in
+                        dragOffset = value.translation
+                    }
+                    .onEnded { value in
+                        let endX = base.x + value.translation.width
+                        let endY = base.y + value.translation.height
+                        let flickOutLeft = value.predictedEndTranslation.width < -120 && isLeftSide
+                        let flickOutRight = value.predictedEndTranslation.width > 120 && !isLeftSide
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                            dragOffset = .zero
+                            if flickOutLeft || flickOutRight {
+                                isTucked = true
+                            } else {
+                                let isTop = endY < containerSize.height * 0.5
+                                let isLeft = endX < containerSize.width * 0.5
+                                if isTop && isLeft { cornerIndex = 0 }
+                                else if isTop && !isLeft { cornerIndex = 1 }
+                                else if !isTop && isLeft { cornerIndex = 2 }
+                                else { cornerIndex = 3 }
+                            }
+                        }
+                    }
+            )
+        }
+    }
+}
+
+// MARK: - Full-Screen Interactive Character Lookbook & Snapshot Sheet
 
 struct CharacterPortraitSheet: View {
     @ObservedObject var hud: GameHUDState
+    let scenicBackdropEnabled: Bool
+    let onShareSnapshot: (URL) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @State private var scale: CGFloat = 1.0
@@ -1163,7 +1392,17 @@ struct CharacterPortraitSheet: View {
                                 .clipped()
                         }
                         ZStack {
-                            Color.black.opacity(0.45)
+                            if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
+                                Image(uiImage: bgImg)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .blur(radius: 14)
+                                    .opacity(0.55)
+                                    .overlay(Color.black.opacity(0.36))
+                                    .clipped()
+                            } else {
+                                Color.black.opacity(0.45)
+                            }
                             if let img = hud.portraitImage {
                                 Image(uiImage: img)
                                     .interpolation(.none)
@@ -1208,6 +1447,21 @@ struct CharacterPortraitSheet: View {
 
                     EnvironmentAndInventoryPills(hud: hud)
 
+                    if !hud.characterTraits.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(hud.characterTraits, id: \.self) { trait in
+                                    Label(trait, systemImage: "sparkles")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                }
+                            }
+                        }
+                    }
+
                     if !hud.weatherSummary.isEmpty || !hud.dateText.isEmpty {
                         HStack {
                             if !hud.dateText.isEmpty {
@@ -1221,6 +1475,49 @@ struct CharacterPortraitSheet: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
+                        }
+                    }
+
+                    if !hud.wornItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Clothing & Condition")
+                                .font(.headline)
+
+                            VStack(spacing: 10) {
+                                ForEach(hud.wornItems) { item in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text(item.label)
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 68, alignment: .leading)
+                                            Text(item.name.capitalized)
+                                                .font(.caption.weight(.medium))
+                                                .lineLimit(1)
+                                            Spacer()
+                                            if item.wetness >= 0.35 {
+                                                Label("\(Int(round(item.wetness * 100)))%", systemImage: "drop.fill")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.cyan)
+                                            }
+                                            Text(item.stateLabel)
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(item.integrityColor)
+                                        }
+                                        GeometryReader { geo in
+                                            ZStack(alignment: .leading) {
+                                                Capsule().fill(Color.primary.opacity(0.10))
+                                                Capsule()
+                                                    .fill(item.integrityColor.gradient)
+                                                    .frame(width: max(4, geo.size.width * item.integrity))
+                                            }
+                                        }
+                                        .frame(height: 5)
+                                    }
+                                }
+                            }
+                            .padding(14)
+                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                     }
 
@@ -1248,13 +1545,58 @@ struct CharacterPortraitSheet: View {
                 .padding()
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle(hud.location.isEmpty ? "Character" : hud.location)
+            .navigationTitle(hud.location.isEmpty ? "Character Lookbook" : hud.location)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if hud.portraitImage != nil {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button {
+                            if let url = exportCrispPortraitSnapshot() {
+                                onShareSnapshot(url)
+                            }
+                        } label: {
+                            Label("Save Snapshot", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") { dismiss() }
                 }
             }
+        }
+    }
+
+    /// Exports a crisp 3x integer-upscaled nearest-neighbor PNG of the character portrait (plus skybox if present).
+    private func exportCrispPortraitSnapshot() -> URL? {
+        guard let portrait = hud.portraitImage else { return nil }
+        let scaleFactor: CGFloat = 3.0
+        let skyWidth: CGFloat = hud.weatherImage != nil ? 64 * scaleFactor : 0
+        let charSize = CGSize(width: portrait.size.width * scaleFactor, height: portrait.size.height * scaleFactor)
+        let totalSize = CGSize(width: skyWidth + charSize.width, height: charSize.height)
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: totalSize, format: format)
+        let rendered = renderer.image { ctx in
+            ctx.cgContext.interpolationQuality = .none
+            UIColor(red: 0.086, green: 0.090, blue: 0.114, alpha: 1.0).setFill()
+            ctx.fill(CGRect(origin: .zero, size: totalSize))
+            if let sky = hud.weatherImage {
+                sky.draw(in: CGRect(x: 0, y: 0, width: skyWidth, height: totalSize.height))
+            }
+            portrait.draw(in: CGRect(x: skyWidth, y: 0, width: charSize.width, height: charSize.height))
+        }
+
+        guard let pngData = rendered.pngData() else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let filename = "DoL-Character-\(formatter.string(from: Date())).png"
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+        do {
+            try pngData.write(to: outURL, options: .atomic)
+            return outURL
+        } catch {
+            return nil
         }
     }
 }

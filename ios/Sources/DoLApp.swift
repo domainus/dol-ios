@@ -82,6 +82,7 @@ struct DoLApp: App {
                         }
                     }
                 case .background:
+                    webBridge.setPortraitAnimationStreaming(false)
                     AmbientSoundscapeEngine.shared.setForeground(
                         false,
                         enabled: displaySettings.ambientSoundscapeEnabled,

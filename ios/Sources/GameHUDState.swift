@@ -43,6 +43,23 @@ struct HUDStatItem: Identifiable, Codable, Equatable {
     }
 }
 
+struct WornClothingItem: Identifiable, Codable, Equatable {
+    let slot: String
+    let label: String
+    let name: String
+    let integrity: Double // 0.0 ... 1.0
+    let wetness: Double   // 0.0 ... 1.0
+    let stateLabel: String
+
+    var id: String { slot }
+
+    var integrityColor: Color {
+        if integrity >= 0.7 { return .green }
+        if integrity >= 0.35 { return .orange }
+        return .red
+    }
+}
+
 struct MirroredDOMButton: Identifiable, Codable, Equatable {
     let id: String
     let label: String
@@ -83,6 +100,9 @@ struct RawHUDPayload: Codable {
     let buttons: [MirroredDOMButton]
     let portraitDataURL: String?
     let weatherDataURL: String?
+    let bannerDataURL: String?
+    let wornItems: [WornClothingItem]?
+    let characterTraits: [String]?
 }
 
 @MainActor
@@ -119,12 +139,20 @@ final class GameHUDState: ObservableObject {
     @Published private(set) var modButtons: [MirroredDOMButton] = []
     @Published private(set) var portraitImage: UIImage?
     @Published private(set) var weatherImage: UIImage?
+    @Published private(set) var bannerImage: UIImage?
+    @Published private(set) var wornItems: [WornClothingItem] = []
+    @Published private(set) var characterTraits: [String] = []
+    @Published private(set) var activeChangeBadges: [String] = []
     @Published private(set) var portraitRevision: Int = 0
 
     var onImmersionEvent: ((ImmersionEvent) -> Void)?
 
     private var lastPortraitHash: Int = 0
     private var lastWeatherHash: Int = 0
+    private var lastBannerHash: Int = 0
+    private var lastWornBySlot: [String: WornClothingItem] = [:]
+    private var lastTraitsSet: Set<String> = []
+    private var changeBadgeClearTask: Task<Void, Never>?
     private var lastStressFrac: Double = 0
     private var lastPainFrac: Double = 0
     private var lastDateText: String = ""
@@ -229,6 +257,30 @@ final class GameHUDState: ObservableObject {
                 }
             }
         }
+        if let bURL = payload.bannerDataURL, !bURL.isEmpty {
+            let h = bURL.hashValue
+            if h != lastBannerHash {
+                lastBannerHash = h
+                if let img = decodeDataURL(bURL) {
+                    bannerImage = img
+                }
+            }
+        }
+
+        let newWorn = payload.wornItems ?? []
+        let newTraits = payload.characterTraits ?? []
+
+        if hasReceivedInitialSnapshot && isInGame {
+            let diffs = computeCharacterDiffs(newWorn: newWorn, newTraits: newTraits)
+            if !diffs.isEmpty {
+                showChangeBadges(diffs)
+            }
+        }
+
+        wornItems = newWorn
+        characterTraits = newTraits
+        lastWornBySlot = Dictionary(uniqueKeysWithValues: newWorn.map { ($0.slot, $0) })
+        lastTraitsSet = Set(newTraits)
 
         let stressFrac = stats.first(where: { $0.key == "stress" })?.fraction ?? 0
         let painFrac = stats.first(where: { $0.key == "pain" })?.fraction ?? 0
@@ -250,6 +302,61 @@ final class GameHUDState: ObservableObject {
         lastPainFrac = painFrac
         if !dateText.isEmpty {
             lastDateText = dateText
+        }
+    }
+
+    /// Fast path for live animated sprite frames (~5.5 fps while portrait is visible) without full HUD re-decode.
+    func updateAnimatedPortraitFrame(_ dataURL: String) {
+        guard !dataURL.isEmpty else { return }
+        let h = dataURL.hashValue
+        guard h != lastPortraitHash else { return }
+        lastPortraitHash = h
+        if let img = decodeDataURL(dataURL) {
+            portraitImage = img
+        }
+    }
+
+    private func computeCharacterDiffs(newWorn: [WornClothingItem], newTraits: [String]) -> [String] {
+        var diffs: [String] = []
+        let newMap = Dictionary(uniqueKeysWithValues: newWorn.map { ($0.slot, $0) })
+
+        // Clothing changes: newly lost, newly frayed/tattered, or newly soaked
+        for (slot, prev) in lastWornBySlot {
+            if let cur = newMap[slot] {
+                if cur.name == prev.name {
+                    if prev.integrity >= 0.35 && cur.integrity < 0.35 {
+                        diffs.append("\(cur.label) tattered")
+                    } else if prev.integrity >= 0.7 && cur.integrity < 0.7 {
+                        diffs.append("\(cur.label) frayed")
+                    }
+                    if prev.wetness < 0.75 && cur.wetness >= 0.75 {
+                        diffs.append("\(cur.label) soaked")
+                    }
+                } else {
+                    diffs.append("Changed \(cur.label.lowercased())")
+                }
+            } else {
+                diffs.append("Removed \(prev.label.lowercased())")
+            }
+        }
+        for (slot, cur) in newMap where lastWornBySlot[slot] == nil {
+            diffs.append("Wearing \(cur.name)")
+        }
+
+        // Newly gained traits/expressions (e.g. Blushing, Tearing Up, Soaked, Wolf)
+        for t in newTraits where !lastTraitsSet.contains(t) {
+            diffs.append(t)
+        }
+        return Array(diffs.prefix(3))
+    }
+
+    private func showChangeBadges(_ badges: [String]) {
+        activeChangeBadges = badges
+        changeBadgeClearTask?.cancel()
+        changeBadgeClearTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            guard !Task.isCancelled else { return }
+            self?.activeChangeBadges = []
         }
     }
 
@@ -291,9 +398,17 @@ final class GameHUDState: ObservableObject {
         modButtons = []
         portraitImage = nil
         weatherImage = nil
+        bannerImage = nil
+        wornItems = []
+        characterTraits = []
+        activeChangeBadges = []
         portraitRevision = 0
         lastPortraitHash = 0
         lastWeatherHash = 0
+        lastBannerHash = 0
+        lastWornBySlot = [:]
+        lastTraitsSet = []
+        changeBadgeClearTask?.cancel()
         lastStressFrac = 0
         lastPainFrac = 0
         lastDateText = ""

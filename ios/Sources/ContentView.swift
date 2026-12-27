@@ -31,6 +31,7 @@ struct ContentView: View {
     let server: LocalGameServer
 
     @Environment(\.horizontalSizeClass) private var hSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("dol.hud.relX") private var hudRelX: Double = 0.92
     @AppStorage("dol.hud.relY") private var hudRelY: Double = 0.08
 
@@ -58,6 +59,14 @@ struct ContentView: View {
         hSizeClass == .regular
     }
 
+    private var shouldStreamLivePortrait: Bool {
+        guard scenePhase == .active, displaySettings.liveAnimatedPortraitEnabled && useNativeInGameChrome else { return false }
+        if isIPadLayout {
+            return iPadSidebarVisible || showingPortraitSheet
+        }
+        return iPhoneStatsExpanded || showingPortraitSheet || displaySettings.floatingCharacterPiPEnabled
+    }
+
     var body: some View {
         GeometryReader { geo in
             let safeSize = geo.size
@@ -79,6 +88,8 @@ struct ContentView: View {
                             modStore: modStore,
                             cloudSync: cloudSync,
                             catalog: catalog,
+                            scenicBackdropEnabled: displaySettings.scenicBackdropEnabled,
+                            showChangeAlerts: displaySettings.characterChangeAlertsEnabled,
                             onClickDOMButton: { btn in
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 webBridge.clickMirroredButton(id: btn.id)
@@ -183,6 +194,8 @@ struct ContentView: View {
                                     maxDrawerHeight: maxDrawerH,
                                     isCompactHeight: compactHeight,
                                     showMiniPortrait: displaySettings.miniPortraitInTopBar,
+                                    showChangeAlerts: displaySettings.characterChangeAlertsEnabled,
+                                    scenicBackdropEnabled: displaySettings.scenicBackdropEnabled,
                                     isChromeDimmed: displaySettings.immersiveReadingMode && isReadingChromeDimmed,
                                     onRestoreChrome: { isReadingChromeDimmed = false },
                                     onCloseOverlay: {
@@ -246,6 +259,19 @@ struct ContentView: View {
                                     },
                                     onQuickLoad: {
                                         confirmQuickLoad = true
+                                    }
+                                )
+                            }
+
+                            // Optional Floating Draggable PiP Character Card (iPhone)
+                            if displaySettings.floatingCharacterPiPEnabled && !iPhoneStatsExpanded && !hudState.hasActiveOverlay {
+                                FloatingCharacterPiPView(
+                                    hud: hudState,
+                                    containerSize: safeSize,
+                                    scenicBackdropEnabled: displaySettings.scenicBackdropEnabled,
+                                    showChangeAlerts: displaySettings.characterChangeAlertsEnabled,
+                                    onInspectPortrait: {
+                                        showingPortraitSheet = true
                                     }
                                 )
                             }
@@ -489,8 +515,17 @@ struct ContentView: View {
                     .presentationDetents([.medium, .large])
             }
             .sheet(isPresented: $showingPortraitSheet) {
-                CharacterPortraitSheet(hud: hudState)
-                    .presentationDetents([.medium, .large])
+                CharacterPortraitSheet(
+                    hud: hudState,
+                    scenicBackdropEnabled: displaySettings.scenicBackdropEnabled,
+                    onShareSnapshot: { url in
+                        showingPortraitSheet = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            shareItem = ShareSheetItem(url: url)
+                        }
+                    }
+                )
+                .presentationDetents([.medium, .large])
             }
             .confirmationDialog("Load Quick Save?", isPresented: $confirmQuickLoad) {
                 Button("Load Quick Save", role: .destructive) {
@@ -512,6 +547,10 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
+            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
+        }
+        .onChange(of: shouldStreamLivePortrait) { active in
+            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: displaySettings.immersiveReadingMode) { enabled in
             if !enabled { isReadingChromeDimmed = false }
@@ -542,6 +581,10 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
+            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
+        }
+        .onChange(of: shouldStreamLivePortrait) { active in
+            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.weather) { _ in
             AmbientSoundscapeEngine.shared.configure(
@@ -549,6 +592,10 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
+            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
+        }
+        .onChange(of: shouldStreamLivePortrait) { active in
+            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.inCombat) { _ in
             AmbientSoundscapeEngine.shared.configure(
@@ -556,6 +603,10 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
+            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
+        }
+        .onChange(of: shouldStreamLivePortrait) { active in
+            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.isInGame) { _ in
             AmbientSoundscapeEngine.shared.configure(
@@ -563,6 +614,10 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
+            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
+        }
+        .onChange(of: shouldStreamLivePortrait) { active in
+            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.isOutside) { _ in
             AmbientSoundscapeEngine.shared.configure(
@@ -570,6 +625,10 @@ struct ContentView: View {
                 volume: displaySettings.ambientSoundscapeVolume,
                 hud: hudState
             )
+            webBridge.setPortraitAnimationStreaming(shouldStreamLivePortrait)
+        }
+        .onChange(of: shouldStreamLivePortrait) { active in
+            webBridge.setPortraitAnimationStreaming(active)
         }
         .onChange(of: hudState.hasActiveOverlay) { isOpen in
             if isOpen && iPhoneStatsExpanded {

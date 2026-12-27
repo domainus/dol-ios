@@ -918,10 +918,14 @@ struct ControlSheetView: View {
                 Toggle("Immersive Reading Mode (Auto-Fade HUD)", isOn: $displaySettings.immersiveReadingMode)
                 Toggle("Smooth Passage Transitions", isOn: $displaySettings.passageTransitionsEnabled)
                 Toggle("Live Mini-Portrait in Top Pill", isOn: $displaySettings.miniPortraitInTopBar)
+                Toggle("Floating PiP Character Card (iPhone)", isOn: $displaySettings.floatingCharacterPiPEnabled)
+                Toggle("Live Animated Portrait (Blinking & Motion)", isOn: $displaySettings.liveAnimatedPortraitEnabled)
+                Toggle("Character Change Alerts (Outfit & State)", isOn: $displaySettings.characterChangeAlertsEnabled)
+                Toggle("Scenic Location Backdrop", isOn: $displaySettings.scenicBackdropEnabled)
             } header: {
                 Text("Immersion")
             } footer: {
-                Text("Ambient soundscape synthesizes rain, wind, surf, and subtle stress heartbeats natively with zero extra audio files, respects the silent switch, and mixes cleanly with your music.")
+                Text("Ambient soundscape synthesizes rain, wind, surf, and subtle stress heartbeats natively with zero extra audio files, respects the silent switch, and mixes cleanly with your music. Live Animated Portrait streams only while your character is visible to save battery.")
             }
 
             Section {

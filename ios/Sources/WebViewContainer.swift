@@ -94,6 +94,12 @@ final class WebViewBridge: ObservableObject {
         webView.evaluateJavaScript("window.__dolScheduleHUD && window.__dolScheduleHUD(50);", completionHandler: nil)
     }
 
+    func setPortraitAnimationStreaming(_ active: Bool) {
+        guard let webView else { return }
+        let flag = active ? "true" : "false"
+        webView.evaluateJavaScript("window.__dolSetPortraitStream && window.__dolSetPortraitStream(\(flag));", completionHandler: nil)
+    }
+
     func toggleSidebar() {
         guard let webView else { return }
         webView.evaluateJavaScript("window.__dolToggleSidebar && window.__dolToggleSidebar();", completionHandler: nil)
@@ -333,6 +339,7 @@ struct WebViewContainer: UIViewRepresentable {
         contentController.add(weakHandler, name: "dolHUD")
         contentController.add(weakHandler, name: "dolHaptic")
         contentController.add(weakHandler, name: "dolScroll")
+        contentController.add(weakHandler, name: "dolPortraitFrame")
 
         let bridgeScript = WKUserScript(
             source: Self.bridgeJS,
@@ -467,6 +474,15 @@ struct WebViewContainer: UIViewRepresentable {
         // MARK: - WKScriptMessageHandler
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "dolPortraitFrame" {
+                if let dataURL = message.body as? String {
+                    Task { @MainActor in
+                        self.hudState.updateAnimatedPortraitFrame(dataURL)
+                    }
+                }
+                return
+            }
+
             if message.name == "dolScroll" {
                 if let dimmed = message.body as? Bool {
                     Task { @MainActor in
@@ -1580,7 +1596,11 @@ struct WebViewContainer: UIViewRepresentable {
       var lastPortraitData = null;
       var lastWeatherAt = 0;
       var lastWeatherData = null;
+      var lastBannerAt = 0;
+      var lastBannerData = null;
       var blankPortraitRetries = 0;
+      var portraitStreamTimer = null;
+      var lastStreamFrameHash = '';
 
       function canvasHasVisiblePixels(canvas) {
         try {
@@ -1693,6 +1713,137 @@ struct WebViewContainer: UIViewRepresentable {
         } catch (_) {}
         return lastWeatherData;
       }
+
+      function captureBannerDataURL(force) {
+        var now = Date.now();
+        if (!force && lastBannerData && (now - lastBannerAt) < 3500) {
+          return lastBannerData;
+        }
+        try {
+          var bannerCanvas = null;
+          if (window.Weather && window.Weather.banner && window.Weather.banner.skybox) {
+            var sb = window.Weather.banner.skybox;
+            var el = (sb.jquery || typeof sb.get === 'function') ? sb[0] : sb;
+            if (el && el.tagName === 'CANVAS') {
+              bannerCanvas = el;
+            } else if (el && el.querySelector) {
+              bannerCanvas = el.querySelector('canvas');
+            }
+          }
+          if (!bannerCanvas) {
+            bannerCanvas = document.querySelector('#banner canvas, .skybox-banner canvas');
+          }
+          if (bannerCanvas && bannerCanvas.width > 0 && bannerCanvas.height > 0 && typeof bannerCanvas.toDataURL === 'function' && canvasHasVisiblePixels(bannerCanvas)) {
+            lastBannerData = bannerCanvas.toDataURL('image/png');
+            lastBannerAt = now;
+            return lastBannerData;
+          }
+        } catch (_) {}
+        return lastBannerData;
+      }
+
+      function readWornClothing(V) {
+        var out = [];
+        try {
+          if (!V || !V.worn) return out;
+          var slotSpecs = [
+            { key: 'head', label: 'Head', wetKey: null },
+            { key: 'face', label: 'Face', wetKey: null },
+            { key: 'neck', label: 'Neck', wetKey: null },
+            { key: 'over_upper', label: 'Outerwear', wetKey: 'upperwet' },
+            { key: 'upper', label: 'Upper', wetKey: 'upperwet' },
+            { key: 'over_lower', label: 'Over-Lower', wetKey: 'lowerwet' },
+            { key: 'lower', label: 'Lower', wetKey: 'lowerwet' },
+            { key: 'under_upper', label: 'Under Top', wetKey: 'underupperwet' },
+            { key: 'under_lower', label: 'Underwear', wetKey: 'underlowerwet' },
+            { key: 'hands', label: 'Hands', wetKey: null },
+            { key: 'legs', label: 'Legs', wetKey: null },
+            { key: 'feet', label: 'Shoes', wetKey: null }
+          ];
+          for (var i = 0; i < slotSpecs.length; i++) {
+            var sp = slotSpecs[i];
+            var item = V.worn[sp.key];
+            if (!item || !item.name || item.name === 'naked') continue;
+            var maxInt = (typeof item.integrity_max === 'number' && item.integrity_max > 0) ? item.integrity_max : 100;
+            var curInt = (typeof item.integrity === 'number' && isFinite(item.integrity)) ? item.integrity : maxInt;
+            var integrityFrac = Math.min(1, Math.max(0, curInt / maxInt));
+            var wetVal = (sp.wetKey && typeof V[sp.wetKey] === 'number' && isFinite(V[sp.wetKey])) ? V[sp.wetKey] : 0;
+            var wetFrac = Math.min(1, Math.max(0, wetVal / 200));
+            var colour = (item.colour && item.colour !== 0 && item.colour !== 'custom' && item.colour !== 'none') ? String(item.colour) : '';
+            var rawName = String(item.name);
+            var fullName = (colour && rawName.toLowerCase().indexOf(colour.toLowerCase()) === -1) ? (colour + ' ' + rawName) : rawName;
+            var stateLabel = 'Intact';
+            if (item.exposed && item.exposed >= 2) stateLabel = 'Exposed';
+            else if (integrityFrac < 0.35) stateLabel = 'Tattered';
+            else if (integrityFrac < 0.7) stateLabel = 'Frayed';
+            else if (wetFrac >= 0.75) stateLabel = 'Soaked';
+            else if (wetFrac >= 0.35) stateLabel = 'Damp';
+            out.push({
+              slot: sp.key,
+              label: sp.label,
+              name: fullName,
+              integrity: integrityFrac,
+              wetness: wetFrac,
+              stateLabel: stateLabel
+            });
+          }
+        } catch (_) {}
+        return out;
+      }
+
+      function readCharacterTraits(V) {
+        var traits = [];
+        try {
+          if (!V) return traits;
+          if (typeof V.angel === 'number' && V.angel >= 6) traits.push('Angel');
+          if (typeof V.fallenangel === 'number' && V.fallenangel >= 2) traits.push('Fallen Angel');
+          if (typeof V.demon === 'number' && V.demon >= 6) traits.push('Demon');
+          if (typeof V.wolfgirl === 'number' && V.wolfgirl >= 6) traits.push('Wolf');
+          if (typeof V.cat === 'number' && V.cat >= 6) traits.push('Cat');
+          if (typeof V.cow === 'number' && V.cow >= 6) traits.push('Cow');
+          if (typeof V.bird === 'number' && V.bird >= 6) traits.push('Harpy');
+          if (typeof V.fox === 'number' && V.fox >= 6) traits.push('Fox');
+          if (typeof V.blush === 'number' && V.blush >= 3) traits.push('Blushing');
+          if (typeof V.tears === 'number' && V.tears >= 2) traits.push('Tearing Up');
+          var maxWet = Math.max(V.upperwet || 0, V.lowerwet || 0, V.underlowerwet || 0);
+          if (maxWet >= 150) traits.push('Soaked');
+          else if (maxWet >= 80) traits.push('Damp');
+        } catch (_) {}
+        return traits;
+      }
+
+      function quickHashString(str) {
+        var h = 2166136261;
+        var step = Math.max(1, Math.floor(str.length / 256));
+        for (var i = 0; i < str.length; i += step) {
+          h ^= str.charCodeAt(i);
+          h = (h * 16777619) >>> 0;
+        }
+        return str.length + ':' + h;
+      }
+
+      window.__dolSetPortraitStream = function(active) {
+        if (!active) {
+          if (portraitStreamTimer) {
+            clearInterval(portraitStreamTimer);
+            portraitStreamTimer = null;
+          }
+          return;
+        }
+        if (portraitStreamTimer) return;
+        portraitStreamTimer = setInterval(function() {
+          try {
+            if (document.hidden) return;
+            var frame = capturePortraitDataURL(true);
+            if (!frame) return;
+            var h = quickHashString(frame);
+            if (h !== lastStreamFrameHash) {
+              lastStreamFrameHash = h;
+              window.webkit.messageHandlers.dolPortraitFrame.postMessage(frame);
+            }
+          } catch (_) {}
+        }, 180);
+      };
 
       function readLiveWeather(V) {
         var weatherLabel = '';
@@ -2037,7 +2188,10 @@ struct WebViewContainer: UIViewRepresentable {
             stats: stats,
             buttons: isInGame ? collectMirroredButtons() : [],
             portraitDataURL: isInGame ? capturePortraitDataURL(!!forcePortrait) : null,
-            weatherDataURL: isInGame ? captureWeatherDataURL(!!forcePortrait) : null
+            weatherDataURL: isInGame ? captureWeatherDataURL(!!forcePortrait) : null,
+            bannerDataURL: isInGame ? captureBannerDataURL(!!forcePortrait) : null,
+            wornItems: isInGame ? readWornClothing(V) : [],
+            characterTraits: isInGame ? readCharacterTraits(V) : []
           };
 
           window.webkit.messageHandlers.dolHUD.postMessage(JSON.stringify(payload));
