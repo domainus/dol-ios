@@ -18,17 +18,28 @@ struct HUDStatItem: Identifiable, Codable, Equatable {
 
     var tintColor: Color {
         let ratio = invertSeverity ? (1.0 - fraction) : fraction
-        if key == "arousal" {
+        switch key {
+        case "arousal":
             return ratio > 0.7 ? .pink : .purple
-        }
-        if key == "control" {
+        case "allure":
+            if ratio < 0.35 { return .cyan }
+            if ratio < 0.7 { return .purple }
+            return .pink
+        case "drunk":
+            return .orange
+        case "drugged":
+            return .pink
+        case "hallucinogen":
+            return .indigo
+        case "control":
             if fraction >= 0.6 { return .green }
             if fraction >= 0.3 { return .yellow }
             return .red
+        default:
+            if ratio < 0.35 { return .teal }
+            if ratio < 0.65 { return .orange }
+            return .red
         }
-        if ratio < 0.35 { return .teal }
-        if ratio < 0.65 { return .orange }
-        return .red
     }
 }
 
@@ -50,6 +61,18 @@ struct RawHUDPayload: Codable {
     let temperatureText: String?
     let dayState: String?
     let moonState: String
+    let isOutside: Bool?
+    let bodyTempText: String?
+    let bodyTempLevel: String? // "cold" | "cool" | "normal" | "warm" | "hot"
+    let combatEffects: [String]?
+    let statusLines: [String]?
+    let tipText: String?
+    let sprayCount: Int?
+    let sprayMax: Int?
+    let condomCount: Int?
+    let canGoBack: Bool?
+    let canGoForward: Bool?
+    let errorCount: Int?
     let moneyPence: Int
     let hasActiveOverlay: Bool
     let stats: [HUDStatItem]
@@ -69,6 +92,18 @@ final class GameHUDState: ObservableObject {
     @Published private(set) var temperatureText: String = ""
     @Published private(set) var dayState: String = ""
     @Published private(set) var moonState: String = ""
+    @Published private(set) var isOutside: Bool = false
+    @Published private(set) var bodyTempText: String = ""
+    @Published private(set) var bodyTempLevel: String = "normal"
+    @Published private(set) var combatEffects: [String] = []
+    @Published private(set) var statusLines: [String] = []
+    @Published private(set) var tipText: String = ""
+    @Published private(set) var sprayCount: Int = 0
+    @Published private(set) var sprayMax: Int = 0
+    @Published private(set) var condomCount: Int = 0
+    @Published private(set) var canGoBack: Bool = false
+    @Published private(set) var canGoForward: Bool = false
+    @Published private(set) var errorCount: Int = 0
     @Published private(set) var moneyPence: Int = 0
     @Published private(set) var hasActiveOverlay: Bool = false
     @Published private(set) var stats: [HUDStatItem] = []
@@ -103,6 +138,20 @@ final class GameHUDState: ObservableObject {
         [weather, temperatureText].filter { !$0.isEmpty }.joined(separator: " • ")
     }
 
+    var bodyTempColor: Color {
+        switch bodyTempLevel {
+        case "cold": return .blue
+        case "cool": return .cyan
+        case "warm": return .orange
+        case "hot": return .red
+        default: return .green
+        }
+    }
+
+    var hasQuickInventory: Bool {
+        sprayMax > 0 || condomCount > 0
+    }
+
     func update(from jsonData: Data) {
         guard let payload = try? JSONDecoder().decode(RawHUDPayload.self, from: jsonData) else {
             return
@@ -116,6 +165,18 @@ final class GameHUDState: ObservableObject {
         temperatureText = payload.temperatureText ?? ""
         dayState = payload.dayState ?? ""
         moonState = payload.moonState
+        isOutside = payload.isOutside ?? false
+        bodyTempText = payload.bodyTempText ?? ""
+        bodyTempLevel = payload.bodyTempLevel ?? "normal"
+        combatEffects = payload.combatEffects ?? []
+        statusLines = payload.statusLines ?? []
+        tipText = payload.tipText ?? ""
+        sprayCount = payload.sprayCount ?? 0
+        sprayMax = payload.sprayMax ?? 0
+        condomCount = payload.condomCount ?? 0
+        canGoBack = payload.canGoBack ?? false
+        canGoForward = payload.canGoForward ?? false
+        errorCount = payload.errorCount ?? 0
         moneyPence = payload.moneyPence
         hasActiveOverlay = payload.hasActiveOverlay
         stats = payload.stats
@@ -159,6 +220,18 @@ final class GameHUDState: ObservableObject {
         weather = ""
         temperatureText = ""
         dayState = ""
+        isOutside = false
+        bodyTempText = ""
+        bodyTempLevel = "normal"
+        combatEffects = []
+        statusLines = []
+        tipText = ""
+        sprayCount = 0
+        sprayMax = 0
+        condomCount = 0
+        canGoBack = false
+        canGoForward = false
+        errorCount = 0
         stats = []
         coreButtons = []
         modButtons = []

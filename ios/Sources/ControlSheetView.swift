@@ -141,22 +141,22 @@ struct ControlSheetView: View {
                         .font(.subheadline.weight(isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? .primary : .secondary)
                         .lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .frame(maxWidth: .infinity, minHeight: 34)
                         .background {
                             if isSelected {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color(.systemBackground))
-                                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                                Capsule()
+                                    .fill(Color(.systemBackground).opacity(0.92))
+                                    .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
                                     .matchedGeometryEffect(id: "activeSectionTab", in: tabBarNamespace)
                             }
                         }
-                        .contentShape(Rectangle())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(3)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .liquidGlassCapsule(interactive: true)
     }
 
     // MARK: - Mods Tab (Profiles, Updates, Disk Overlay, Manual Import)

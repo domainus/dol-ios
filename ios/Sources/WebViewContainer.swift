@@ -97,6 +97,21 @@ final class WebViewBridge: ObservableObject {
         webView.evaluateJavaScript("window.__dolToggleSidebar && window.__dolToggleSidebar();", completionHandler: nil)
     }
 
+    func historyBack() {
+        guard let webView else { return }
+        webView.evaluateJavaScript("window.__dolHistoryBack && window.__dolHistoryBack();", completionHandler: nil)
+    }
+
+    func historyForward() {
+        guard let webView else { return }
+        webView.evaluateJavaScript("window.__dolHistoryForward && window.__dolHistoryForward();", completionHandler: nil)
+    }
+
+    func toggleErrorReporter() {
+        guard let webView else { return }
+        webView.evaluateJavaScript("window.__dolToggleErrorReporter && window.__dolToggleErrorReporter();", completionHandler: nil)
+    }
+
     func inspectSaveSlots() async -> [InGameSaveSlot] {
         guard let webView else { return [] }
         do {
@@ -1236,9 +1251,19 @@ struct WebViewContainer: UIViewRepresentable {
           '}',
           'html.dol-ios-native-hud-active #story {',
           '  margin: 0 !important;',
-          '  padding: 12px 14px 32px 14px !important;',
+          '  padding: 16px 14px 36px 14px !important;',
           '  width: 100% !important;',
           '  max-width: 100% !important;',
+          '}',
+          '@media (max-width: 739px) {',
+          '  html.dol-ios-native-hud-active #story {',
+          '    padding: 58px 14px 92px 14px !important;',
+          '  }',
+          '  html.dol-ios-native-hud-active .customOverlay, html.dol-ios-native-hud-active #customOverlay {',
+          '    top: 54px !important;',
+          '    bottom: 74px !important;',
+          '    max-height: calc(100% - 128px) !important;',
+          '  }',
           '}',
           /* Fix DoL .customOverlayContainer hardcoded calc(100% - 17.6em) width that clipped overlays when #ui-bar is hidden */
           'html.dol-ios-native-hud-active .customOverlayContainer, html.dol-ios-native-hud-active #customOverlayContainer {',
@@ -1540,6 +1565,133 @@ struct WebViewContainer: UIViewRepresentable {
         return { label: weatherLabel, temp: tempText, dayState: dayState };
       }
 
+      function readBodyTemperature(V) {
+        var text = '';
+        var level = 'normal';
+        try {
+          var bt = null;
+          if (window.Weather && typeof window.Weather.bodyTemperature === 'number' && isFinite(window.Weather.bodyTemperature)) {
+            bt = window.Weather.bodyTemperature;
+          } else if (V && typeof V.bodyTemperature === 'number' && isFinite(V.bodyTemperature)) {
+            bt = V.bodyTemperature;
+          }
+          if (bt !== null) {
+            var useF = !!(V && V.options && V.options.fahrenheit);
+            var formatted = useF ? (Math.round(bt * 9 / 5 + 32) + '°F') : (bt.toFixed(1) + '°C');
+            if (bt <= 35.0) { level = 'cold'; text = 'Freezing ' + formatted; }
+            else if (bt <= 36.2) { level = 'cool'; text = 'Chilly ' + formatted; }
+            else if (bt >= 39.0) { level = 'hot'; text = 'Overheating ' + formatted; }
+            else if (bt >= 37.8) { level = 'warm'; text = 'Warm ' + formatted; }
+            else { level = 'normal'; text = 'Comfortable ' + formatted; }
+          }
+        } catch (_) {}
+        return { text: text, level: level };
+      }
+
+      function readCaptionTextBlocks() {
+        var lines = [];
+        var tip = '';
+        try {
+          var content = document.getElementById('storyCaptionContent');
+          if (!content) return { lines: lines, tip: tip };
+          var clone = content.cloneNode(true);
+          // Remove interactive/control blocks so only narrative reminder/clothing/tip copy remains
+          var removeSel = '#overlayButtons, .mob-btn-group, style, script, button, input, select, .statbar, #statbars, .meter, table';
+          var toRemove = clone.querySelectorAll(removeSel);
+          for (var i = 0; i < toRemove.length; i++) {
+            if (toRemove[i].parentNode) toRemove[i].parentNode.removeChild(toRemove[i]);
+          }
+          // Extract explicit tip block if present
+          var tipEl = clone.querySelector('#tip, .tip, #tips');
+          if (tipEl) {
+            tip = (tipEl.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (tipEl.parentNode) tipEl.parentNode.removeChild(tipEl);
+          }
+          // Walk child text blocks and filter out stat lines ("Pain: ...", "Stress: ...")
+          var rawText = (clone.innerText || clone.textContent || '');
+          var statPrefix = /^(pain|arousal|fatigue|tiredness|stress|trauma|control|allure|purity|corruption|awareness|alcohol|drugged|hallucinogen|innocence)\\s*:/i;
+          var parts = rawText.split(/\\n+/);
+          for (var j = 0; j < parts.length; j++) {
+            var line = parts[j].replace(/\\s+/g, ' ').trim();
+            if (!line || line.length < 4) continue;
+            if (statPrefix.test(line)) continue;
+            if (/^tip\\s*:/i.test(line) || /^提示\\s*[:：]/.test(line)) {
+              if (!tip) tip = line;
+              continue;
+            }
+            if (lines.indexOf(line) === -1) {
+              lines.push(line);
+            }
+            if (lines.length >= 3) break;
+          }
+        } catch (_) {}
+        return { lines: lines, tip: tip };
+      }
+
+      function readCombatEffects(V) {
+        var out = [];
+        try {
+          var el = document.getElementById('combateffects') || document.querySelector('#story-caption .combateffects');
+          if (el) {
+            var raw = (el.innerText || el.textContent || '').trim();
+            if (raw) {
+              var parts = raw.split(/\\n+/);
+              for (var i = 0; i < parts.length; i++) {
+                var s = parts[i].replace(/\\s+/g, ' ').trim();
+                if (s && out.indexOf(s) === -1) out.push(s);
+                if (out.length >= 4) break;
+              }
+            }
+          }
+          if (out.length === 0 && V && V.combat === 1) {
+            out.push('In Combat');
+          }
+        } catch (_) {}
+        return out;
+      }
+
+      window.__dolHistoryBack = function() {
+        var btn = document.getElementById('history-backward');
+        if (btn && !btn.disabled) {
+          btn.click();
+          window.__dolScheduleHUD && window.__dolScheduleHUD(200, true);
+          return true;
+        }
+        if (window.SugarCube && window.SugarCube.Engine && typeof window.SugarCube.Engine.backward === 'function') {
+          window.SugarCube.Engine.backward();
+          window.__dolScheduleHUD && window.__dolScheduleHUD(200, true);
+          return true;
+        }
+        return false;
+      };
+
+      window.__dolHistoryForward = function() {
+        var btn = document.getElementById('history-forward');
+        if (btn && !btn.disabled) {
+          btn.click();
+          window.__dolScheduleHUD && window.__dolScheduleHUD(200, true);
+          return true;
+        }
+        if (window.SugarCube && window.SugarCube.Engine && typeof window.SugarCube.Engine.forward === 'function') {
+          window.SugarCube.Engine.forward();
+          window.__dolScheduleHUD && window.__dolScheduleHUD(200, true);
+          return true;
+        }
+        return false;
+      };
+
+      window.__dolToggleErrorReporter = function() {
+        try {
+          if (window.Errors && window.Errors.Reporter && typeof window.Errors.Reporter.toggle === 'function') {
+            window.Errors.Reporter.toggle();
+            return true;
+          }
+          var btn = document.querySelector('.error-reporter-btn');
+          if (btn) { btn.click(); return true; }
+        } catch (_) {}
+        return false;
+      };
+
       function emitHUDNow(forcePortrait) {
         try {
           var SC = window.SugarCube;
@@ -1571,8 +1723,18 @@ struct WebViewContainer: UIViewRepresentable {
               { key: 'arousal', label: 'Arousal', val: V.arousal, max: V.arousalmax || 10000, inv: false },
               { key: 'tiredness', label: 'Fatigue', val: V.tiredness, max: 2000, inv: false },
               { key: 'trauma', label: 'Trauma', val: V.trauma, max: V.traumamax || 5000, inv: false },
-              { key: 'control', label: 'Control', val: V.control, max: V.controlmax || 1000, inv: true }
+              { key: 'control', label: 'Control', val: V.control, max: V.controlmax || 1000, inv: true },
+              { key: 'allure', label: 'Allure', val: V.allure, max: 8000, inv: false }
             ];
+            if (typeof V.drunk === 'number' && V.drunk > 0) {
+              specs.push({ key: 'drunk', label: 'Alcohol', val: V.drunk, max: 1000, inv: false });
+            }
+            if (typeof V.drugged === 'number' && V.drugged > 0) {
+              specs.push({ key: 'drugged', label: 'Drugged', val: V.drugged, max: 1000, inv: false });
+            }
+            if (typeof V.hallucinogen === 'number' && V.hallucinogen > 0) {
+              specs.push({ key: 'hallucinogen', label: 'Hallucinogens', val: V.hallucinogen, max: 1000, inv: false });
+            }
             for (var i = 0; i < specs.length; i++) {
               var sp = specs[i];
               if (typeof sp.val === 'number' && isFinite(sp.val)) {
@@ -1593,6 +1755,13 @@ struct WebViewContainer: UIViewRepresentable {
           var hasOverlay = !!(containerVisible && ov && !ov.classList.contains('hidden') && ov.style.display !== 'none' && ov.innerHTML.trim().length > 0);
 
           var wInfo = readLiveWeather(V);
+          var bodyTemp = readBodyTemperature(V);
+          var captionBlocks = isInGame ? readCaptionTextBlocks() : { lines: [], tip: '' };
+          var combatFx = isInGame ? readCombatEffects(V) : [];
+          var backBtn = document.getElementById('history-backward');
+          var fwdBtn = document.getElementById('history-forward');
+          var errCount = (window.Errors && Array.isArray(window.Errors.log)) ? window.Errors.log.length : 0;
+
           var payload = {
             isInGame: isInGame,
             passageTitle: passage,
@@ -1603,6 +1772,18 @@ struct WebViewContainer: UIViewRepresentable {
             temperatureText: wInfo.temp,
             dayState: wInfo.dayState,
             moonState: (V && V.moonstate) ? String(V.moonstate) : '',
+            isOutside: !!(V && V.outside),
+            bodyTempText: bodyTemp.text,
+            bodyTempLevel: bodyTemp.level,
+            combatEffects: combatFx,
+            statusLines: captionBlocks.lines,
+            tipText: captionBlocks.tip,
+            sprayCount: (V && typeof V.spray === 'number' && isFinite(V.spray)) ? Math.max(0, Math.round(V.spray)) : 0,
+            sprayMax: (V && typeof V.spraymax === 'number' && isFinite(V.spraymax)) ? Math.max(0, Math.round(V.spraymax)) : 0,
+            condomCount: (V && typeof V.condoms === 'number' && isFinite(V.condoms)) ? Math.max(0, Math.round(V.condoms)) : 0,
+            canGoBack: !!(backBtn && !backBtn.disabled),
+            canGoForward: !!(fwdBtn && !fwdBtn.disabled),
+            errorCount: errCount,
             moneyPence: (V && typeof V.money === 'number' && isFinite(V.money)) ? Math.round(V.money) : 0,
             hasActiveOverlay: hasOverlay,
             stats: stats,

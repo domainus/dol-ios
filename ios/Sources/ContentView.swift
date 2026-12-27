@@ -41,6 +41,7 @@ struct ContentView: View {
     @State private var dragOffset: CGSize = .zero
     @State private var iPhoneStatsExpanded = false
     @State private var iPadSidebarVisible = true
+    @State private var showingPortraitSheet = false
 
     private var useNativeInGameChrome: Bool {
         displaySettings.nativeUIEnabled && hudState.isInGame
@@ -54,7 +55,7 @@ struct ContentView: View {
         GeometryReader { geo in
             let safeSize = geo.size
             let effectiveWidth = (useNativeInGameChrome && isIPadLayout && iPadSidebarVisible)
-                ? max(320, safeSize.width - 276)
+                ? max(320, safeSize.width - 284)
                 : safeSize.width
             let effectiveScale = displaySettings.effectiveScale(for: effectiveWidth)
             let pillPos = clampedHUDPoint(in: safeSize)
@@ -89,97 +90,142 @@ struct ContentView: View {
                             },
                             onSwitchToClassic: {
                                 displaySettings.nativeUIEnabled = false
+                            },
+                            onHistoryBack: {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                webBridge.historyBack()
+                            },
+                            onHistoryForward: {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                webBridge.historyForward()
+                            },
+                            onToggleErrorReporter: {
+                                webBridge.toggleErrorReporter()
+                            },
+                            onInspectPortrait: {
+                                showingPortraitSheet = true
                             }
                         )
                         Divider()
                     }
 
-                    VStack(spacing: 0) {
-                        // Layer 2 (iPhone): Frosted Top Status Bar + Expandable Portrait/Stats Drawer
+                    ZStack {
+                        WebViewContainer(
+                            url: server.baseURL,
+                            reloadToken: reloadToken,
+                            effectiveScale: effectiveScale,
+                            iPadReadingLayout: displaySettings.iPadReadingLayout,
+                            twoFingerSidebarGesture: displaySettings.twoFingerSidebarGesture,
+                            numberKeyChoices: displaySettings.numberKeyChoices,
+                            appleThemeEnabled: displaySettings.appleThemeEnabled,
+                            themeAppearance: displaySettings.themeAppearance,
+                            readingFont: displaySettings.readingFont,
+                            nativeUIEnabled: displaySettings.nativeUIEnabled,
+                            tapHapticsEnabled: displaySettings.tapHapticsEnabled,
+                            modStore: modStore,
+                            logStore: logStore,
+                            hudState: hudState,
+                            bridge: webBridge,
+                            onSavedFile: { url in
+                                cloudSync.mirrorExportedSave(fileURL: url)
+                                if displaySettings.autoShareExports {
+                                    shareItem = ShareSheetItem(url: url)
+                                }
+                            }
+                        )
+
+                        // Layer 2 (iPhone): Floating Liquid Glass Top Status Pill + Bottom Tab Dock
                         if useNativeInGameChrome && !isIPadLayout {
-                            NativeIPhoneTopBar(
-                                hud: hudState,
-                                isExpanded: $iPhoneStatsExpanded,
-                                onCloseOverlay: {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    webBridge.closeActiveOverlay()
-                                }
-                            )
-                        }
-
-                        ZStack(alignment: .topLeading) {
-                            WebViewContainer(
-                                url: server.baseURL,
-                                reloadToken: reloadToken,
-                                effectiveScale: effectiveScale,
-                                iPadReadingLayout: displaySettings.iPadReadingLayout,
-                                twoFingerSidebarGesture: displaySettings.twoFingerSidebarGesture,
-                                numberKeyChoices: displaySettings.numberKeyChoices,
-                                appleThemeEnabled: displaySettings.appleThemeEnabled,
-                                themeAppearance: displaySettings.themeAppearance,
-                                readingFont: displaySettings.readingFont,
-                                nativeUIEnabled: displaySettings.nativeUIEnabled,
-                                tapHapticsEnabled: displaySettings.tapHapticsEnabled,
-                                modStore: modStore,
-                                logStore: logStore,
-                                hudState: hudState,
-                                bridge: webBridge,
-                                onSavedFile: { url in
-                                    cloudSync.mirrorExportedSave(fileURL: url)
-                                    if displaySettings.autoShareExports {
-                                        shareItem = ShareSheetItem(url: url)
+                            VStack(spacing: 0) {
+                                NativeIPhoneTopBar(
+                                    hud: hudState,
+                                    isExpanded: $iPhoneStatsExpanded,
+                                    onCloseOverlay: {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        webBridge.closeActiveOverlay()
+                                    },
+                                    onHistoryBack: {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        webBridge.historyBack()
+                                    },
+                                    onHistoryForward: {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        webBridge.historyForward()
+                                    },
+                                    onToggleErrorReporter: {
+                                        webBridge.toggleErrorReporter()
+                                    },
+                                    onInspectPortrait: {
+                                        showingPortraitSheet = true
                                     }
-                                }
-                            )
-
-                            // Collapsed iPad sidebar restore button
-                            if useNativeInGameChrome && isIPadLayout && !iPadSidebarVisible {
-                                HStack(spacing: 8) {
-                                    Button {
-                                        withAnimation(.easeInOut(duration: 0.22)) {
-                                            iPadSidebarVisible = true
-                                        }
-                                    } label: {
-                                        Image(systemName: "sidebar.left")
-                                            .font(.subheadline.weight(.semibold))
-                                            .padding(9)
-                                            .background(.ultraThinMaterial, in: Circle())
-                                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
+                                )
+                                Spacer(minLength: 0)
+                                NativeIPhoneBottomBar(
+                                    hud: hudState,
+                                    modStore: modStore,
+                                    cloudSync: cloudSync,
+                                    catalog: catalog,
+                                    onClickDOMButton: { btn in
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        iPhoneStatsExpanded = false
+                                        webBridge.clickMirroredButton(id: btn.id)
+                                    },
+                                    onOpenManager: {
+                                        showingControlSheet = true
+                                    },
+                                    onSwitchToClassic: {
+                                        displaySettings.nativeUIEnabled = false
+                                    },
+                                    onHistoryBack: {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        webBridge.historyBack()
+                                    },
+                                    onHistoryForward: {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        webBridge.historyForward()
+                                    },
+                                    onToggleErrorReporter: {
+                                        webBridge.toggleErrorReporter()
                                     }
-                                    .buttonStyle(.plain)
-
-                                    if hudState.hasActiveOverlay {
-                                        Button("Close Overlay") {
-                                            webBridge.closeActiveOverlay()
-                                        }
-                                        .font(.caption.weight(.semibold))
-                                        .buttonStyle(.borderedProminent)
-                                        .controlSize(.small)
-                                    }
-                                }
-                                .padding(12)
+                                )
                             }
                         }
 
-                        // Layer 2 (iPhone): Frosted Bottom Action Bar
-                        if useNativeInGameChrome && !isIPadLayout {
-                            NativeIPhoneBottomBar(
-                                hud: hudState,
-                                modStore: modStore,
-                                cloudSync: cloudSync,
-                                catalog: catalog,
-                                onClickDOMButton: { btn in
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    iPhoneStatsExpanded = false
-                                    webBridge.clickMirroredButton(id: btn.id)
-                                },
-                                onOpenManager: {
-                                    showingControlSheet = true
-                                },
-                                onSwitchToClassic: {
-                                    displaySettings.nativeUIEnabled = false
+                        // Collapsed iPad sidebar restore Liquid Glass controls
+                        if useNativeInGameChrome && isIPadLayout && !iPadSidebarVisible {
+                            VStack {
+                                HStack(spacing: 8) {
+                                    LiquidGlassGroup(spacing: 8) {
+                                        HStack(spacing: 8) {
+                                            Button {
+                                                withAnimation(.easeInOut(duration: 0.22)) {
+                                                    iPadSidebarVisible = true
+                                                }
+                                            } label: {
+                                                Image(systemName: "sidebar.left")
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .frame(width: 38, height: 38)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .liquidGlassCircle(interactive: true)
+
+                                            if hudState.hasActiveOverlay {
+                                                Button("Close Overlay") {
+                                                    webBridge.closeActiveOverlay()
+                                                }
+                                                .font(.caption.weight(.semibold))
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 9)
+                                                .buttonStyle(.plain)
+                                                .liquidGlassCapsule(interactive: true, tint: .accentColor)
+                                            }
+                                        }
+                                    }
+                                    Spacer()
                                 }
-                            )
+                                .padding(12)
+                                Spacer()
+                            }
                         }
                     }
                 }
@@ -230,17 +276,9 @@ struct ContentView: View {
                             }
                         }
                         .foregroundStyle(.primary)
-                        .padding(.horizontal, isIPadLayout ? 13 : 10)
-                        .padding(.vertical, isIPadLayout ? 9 : 7)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(
-                                    modStore.pendingReload ? Color.accentColor : Color.primary.opacity(0.18),
-                                    lineWidth: 1
-                                )
-                        )
-                        .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
+                        .padding(.horizontal, isIPadLayout ? 13 : 11)
+                        .padding(.vertical, isIPadLayout ? 9 : 8)
+                        .liquidGlassCapsule(interactive: true, tint: modStore.pendingReload ? .accentColor : nil)
                     }
                     .opacity((isDraggingHUD || modStore.pendingReload || cloudSync.pendingRemoteUpdate != nil) ? 1.0 : 0.72)
                     .position(
@@ -296,7 +334,7 @@ struct ContentView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color.black.opacity(0.86), in: Capsule())
-                        .padding(.bottom, useNativeInGameChrome && !isIPadLayout ? 64 : 18)
+                        .padding(.bottom, useNativeInGameChrome && !isIPadLayout ? 76 : 18)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if let banner = modStore.statusBanner {
                         HStack(spacing: 10) {
@@ -323,7 +361,7 @@ struct ContentView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color.black.opacity(0.86), in: Capsule())
-                        .padding(.bottom, useNativeInGameChrome && !isIPadLayout ? 64 : 18)
+                        .padding(.bottom, useNativeInGameChrome && !isIPadLayout ? 76 : 18)
                         .onTapGesture {
                             modStore.statusBanner = nil
                         }
@@ -360,6 +398,10 @@ struct ContentView: View {
             }
             .sheet(item: $shareItem) { item in
                 ActivityView(url: item.url)
+                    .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showingPortraitSheet) {
+                CharacterPortraitSheet(hud: hudState)
                     .presentationDetents([.medium, .large])
             }
         }
