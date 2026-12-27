@@ -53,6 +53,7 @@ struct MirroredDOMButton: Identifiable, Codable, Equatable {
 
 struct RawHUDPayload: Codable {
     let isInGame: Bool
+    let isStartScreen: Bool?
     let passageTitle: String
     let location: String
     let timeText: String
@@ -86,6 +87,7 @@ struct RawHUDPayload: Codable {
 @MainActor
 final class GameHUDState: ObservableObject {
     @Published private(set) var isInGame: Bool = false
+    @Published private(set) var isStartScreen: Bool = false
     @Published private(set) var passageTitle: String = ""
     @Published private(set) var location: String = ""
     @Published private(set) var timeText: String = ""
@@ -161,6 +163,7 @@ final class GameHUDState: ObservableObject {
             return
         }
         isInGame = payload.isInGame
+        isStartScreen = payload.isStartScreen ?? false
         passageTitle = payload.passageTitle
         location = payload.location.isEmpty ? payload.passageTitle : payload.location
         timeText = payload.timeText
@@ -222,6 +225,7 @@ final class GameHUDState: ObservableObject {
 
     func reset() {
         isInGame = false
+        isStartScreen = false
         hasActiveOverlay = false
         weather = ""
         temperatureText = ""

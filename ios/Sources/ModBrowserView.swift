@@ -9,8 +9,13 @@ struct ModBrowserView: View {
     @State private var searchText = ""
     @State private var selectedCategory = "All"
     @State private var englishOnly = true
+    @State private var installedOnly = false
     @State private var showingURLSheet = false
     @State private var alertMessage: String?
+
+    private var installedCatalogCount: Int {
+        catalog.items.filter { modStore.installedMod(forCatalogId: $0.id, githubRepo: $0.githubRepo) != nil }.count
+    }
 
     private var categories: [String] {
         var seen = Set<String>()
@@ -28,6 +33,9 @@ struct ModBrowserView: View {
                 return false
             }
             if englishOnly && !item.supportsEnglish {
+                return false
+            }
+            if installedOnly && modStore.installedMod(forCatalogId: item.id, githubRepo: item.githubRepo) == nil {
                 return false
             }
             if selectedCategory != "All" && item.category != selectedCategory {
@@ -106,12 +114,18 @@ struct ModBrowserView: View {
                     .controlSize(.small)
                 }
 
-                // Category chips + English filter
+                // Category chips + English + Installed filter
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         Toggle(englishOnly ? "EN (\(catalog.items.filter(\.supportsEnglish).count))" : "All (\(catalog.items.count))", isOn: $englishOnly)
                             .toggleStyle(.button)
                             .controlSize(.mini)
+
+                        if installedCatalogCount > 0 {
+                            Toggle("Installed (\(installedCatalogCount))", isOn: $installedOnly)
+                                .toggleStyle(.button)
+                                .controlSize(.mini)
+                        }
 
                         ForEach(categories, id: \.self) { cat in
                             Button(cat) {
@@ -138,17 +152,32 @@ struct ModBrowserView: View {
                 }
 
                 if filteredItems.isEmpty {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 10) {
                         Image(systemName: "puzzlepiece.extension")
                             .font(.largeTitle)
                             .foregroundStyle(.secondary)
                         Text("No matching mods found.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                        if !searchText.isEmpty || selectedCategory != "All" || installedOnly || englishOnly {
+                            Button("Reset Filters") {
+                                searchText = ""
+                                selectedCategory = "All"
+                                installedOnly = false
+                                englishOnly = false
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
                 } else {
+                    Text("Showing \(filteredItems.count) mod\(filteredItems.count == 1 ? "" : "s")")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 2)
+
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(filteredItems) { item in
                             modCard(item)
@@ -158,6 +187,7 @@ struct ModBrowserView: View {
             }
             .padding()
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Color(.systemGroupedBackground))
         .refreshable {
             await catalog.fetchCatalog()
@@ -181,6 +211,9 @@ struct ModBrowserView: View {
     @ViewBuilder
     private func modCard(_ item: CatalogModItem) -> some View {
         let installed = modStore.installedMod(forCatalogId: item.id, githubRepo: item.githubRepo)
+        let pendingUpdate = installed.flatMap { mod in
+            catalog.availableUpdates.first { $0.filename == mod.filename }
+        }
         let isInstalling = catalog.installingIds.contains(item.id)
 
         VStack(alignment: .leading, spacing: 8) {
@@ -269,6 +302,14 @@ struct ModBrowserView: View {
 
                     if let installed {
                         HStack(spacing: 6) {
+                            if let upd = pendingUpdate {
+                                Text("Update \(upd.latestTag)")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Color.orange, in: Capsule())
+                            }
                             if let ver = installed.bootMetadata?.version, !ver.isEmpty {
                                 Text("v\(ver)")
                                     .font(.caption2)

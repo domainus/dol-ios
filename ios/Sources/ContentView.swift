@@ -43,9 +43,14 @@ struct ContentView: View {
     @State private var iPadSidebarVisible = true
     @State private var showingPortraitSheet = false
     @State private var confirmQuickLoad = false
+    @State private var managerDetent: PresentationDetent = .large
 
     private var useNativeInGameChrome: Bool {
         displaySettings.nativeUIEnabled && hudState.isInGame
+    }
+
+    private var useNativeStartChrome: Bool {
+        displaySettings.nativeUIEnabled && !hudState.isInGame && hudState.isStartScreen
     }
 
     private var isIPadLayout: Bool {
@@ -227,6 +232,33 @@ struct ContentView: View {
                             }
                         }
 
+                        // Main Menu (Start Screen): Floating Liquid Glass Saves / Quick Load / Options / Manager Bar
+                        if useNativeStartChrome {
+                            VStack(spacing: 0) {
+                                Spacer(minLength: 0)
+                                NativeStartScreenBar(
+                                    hud: hudState,
+                                    modStore: modStore,
+                                    cloudSync: cloudSync,
+                                    catalog: catalog,
+                                    onOpenOverlay: { key in
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        webBridge.openOverlay(key: key)
+                                    },
+                                    onCloseOverlay: {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        webBridge.closeActiveOverlay()
+                                    },
+                                    onQuickLoad: {
+                                        confirmQuickLoad = true
+                                    },
+                                    onOpenManager: {
+                                        showingControlSheet = true
+                                    }
+                                )
+                            }
+                        }
+
                         // Collapsed iPad sidebar restore Liquid Glass controls
                         if useNativeInGameChrome && isIPadLayout && !iPadSidebarVisible {
                             VStack {
@@ -292,8 +324,8 @@ struct ContentView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-                // Classic UI or Start Screen: show draggable edge-snapping Manager pill
-                if !useNativeInGameChrome {
+                // Classic UI (when Native HUD is off or before Start screen loads): show draggable Manager pill
+                if !useNativeInGameChrome && !useNativeStartChrome {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         showingControlSheet = true
@@ -370,7 +402,7 @@ struct ContentView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color.black.opacity(0.86), in: Capsule())
-                        .padding(.bottom, useNativeInGameChrome && !isIPadLayout ? 76 : 18)
+                        .padding(.bottom, ((useNativeInGameChrome && !isIPadLayout) || useNativeStartChrome) ? 76 : 18)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if let banner = modStore.statusBanner {
                         HStack(spacing: 10) {
@@ -397,7 +429,7 @@ struct ContentView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color.black.opacity(0.86), in: Capsule())
-                        .padding(.bottom, useNativeInGameChrome && !isIPadLayout ? 76 : 18)
+                        .padding(.bottom, ((useNativeInGameChrome && !isIPadLayout) || useNativeStartChrome) ? 76 : 18)
                         .onTapGesture {
                             modStore.statusBanner = nil
                         }
@@ -430,7 +462,8 @@ struct ContentView: View {
                         await pullFromCloud()
                     }
                 )
-                .presentationDetents(isIPadLayout ? [.large] : [.medium, .large])
+                .presentationDetents(isIPadLayout ? [.large] : [.large, .medium], selection: $managerDetent)
+                .presentationDragIndicator(.visible)
             }
             .sheet(item: $shareItem) { item in
                 ActivityView(url: item.url)
@@ -453,6 +486,13 @@ struct ContentView: View {
         .preferredColorScheme(displaySettings.appleThemeEnabled ? displaySettings.themeAppearance.preferredColorScheme : .dark)
         .onChange(of: hudState.passageTitle) { _ in
             if iPhoneStatsExpanded {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    iPhoneStatsExpanded = false
+                }
+            }
+        }
+        .onChange(of: hudState.hasActiveOverlay) { isOpen in
+            if isOpen && iPhoneStatsExpanded {
                 withAnimation(.easeOut(duration: 0.2)) {
                     iPhoneStatsExpanded = false
                 }

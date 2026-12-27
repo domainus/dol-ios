@@ -112,6 +112,12 @@ final class WebViewBridge: ObservableObject {
         webView.evaluateJavaScript("window.__dolToggleErrorReporter && window.__dolToggleErrorReporter();", completionHandler: nil)
     }
 
+    func openOverlay(key: String) {
+        guard let webView else { return }
+        let escaped = key.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        webView.evaluateJavaScript("window.__dolOpenOverlayByKey && window.__dolOpenOverlayByKey(\"\(escaped)\");", completionHandler: nil)
+    }
+
     func quickSave() async -> Result<String, Error> {
         guard let webView else {
             return .failure(NSError(domain: "DoLQuickSave", code: 1, userInfo: [
@@ -340,8 +346,9 @@ struct WebViewContainer: UIViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
         webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 0.067, green: 0.075, blue: 0.102, alpha: 1.0)
-        webView.scrollView.backgroundColor = webView.backgroundColor
+        let bg = UIColor(appleThemeEnabled ? themeAppearance.backdropColor : AppleThemeAppearance.dark.backdropColor)
+        webView.backgroundColor = bg
+        webView.scrollView.backgroundColor = bg
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bounces = false
 
@@ -359,6 +366,9 @@ struct WebViewContainer: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         bridge.webView = webView
+        let bg = UIColor(appleThemeEnabled ? themeAppearance.backdropColor : AppleThemeAppearance.dark.backdropColor)
+        webView.backgroundColor = bg
+        webView.scrollView.backgroundColor = bg
         context.coordinator.effectiveScale = effectiveScale
         context.coordinator.iPadReadingLayout = iPadReadingLayout
         context.coordinator.twoFingerSidebarGesture = twoFingerSidebarGesture
@@ -742,11 +752,23 @@ struct WebViewContainer: UIViewRepresentable {
         }
         style.textContent = [
           ':root { -webkit-text-size-adjust: 100%; }',
-          'html { font-size: var(--dol-ios-font-pct, 100%); box-sizing: border-box; }',
+          'html { font-size: var(--dol-ios-font-pct, 100%); box-sizing: border-box; touch-action: manipulation; }',
           '*, *::before, *::after { box-sizing: inherit; }',
           'body {',
           '  margin: 0;',
           '  max-width: 100vw;',
+          '  touch-action: manipulation;',
+          '}',
+          'a, button, .macro-button, label, summary {',
+          '  -webkit-touch-callout: none;',
+          '  -webkit-tap-highlight-color: transparent;',
+          '  touch-action: manipulation;',
+          '}',
+          'input, select, textarea { font-size: max(16px, 1em) !important; }',
+          'html.dol-ios-start-bar-active #story { padding-bottom: 92px !important; }',
+          'html.dol-ios-start-bar-active .customOverlay, html.dol-ios-start-bar-active #customOverlay {',
+          '  bottom: 74px !important;',
+          '  max-height: calc(100% - 84px) !important;',
           '}',
           '#passages, #customOverlayContent {',
           '  max-width: 100% !important;',
@@ -1062,10 +1084,45 @@ struct WebViewContainer: UIViewRepresentable {
         return true;
       };
 
-      // --- Feature #4: Per-Slot Save Inspector & Backup/Restore ---
+      // --- Feature #4: Per-Slot Save Inspector & Backup/Restore (supports IndexedDB + legacy localStorage) ---
       window.__dolInspectSaveSlots = async function() {
         var out = [];
         try {
+          if (window.idb && window.idb.active && typeof window.idb.getSaveDetails === 'function') {
+            var details = await window.idb.getSaveDetails();
+            if (Array.isArray(details)) {
+              var bySlot = {};
+              var maxSlot = 8;
+              for (var d = 0; d < details.length; d++) {
+                var item = details[d];
+                if (!item) continue;
+                var slotNum = typeof item.slot === 'number' ? item.slot : -1;
+                if (slotNum >= 0) {
+                  bySlot[slotNum] = item;
+                  if (slotNum > maxSlot) maxSlot = slotNum;
+                }
+              }
+              var autoItem = bySlot[0] || null;
+              out.push({
+                kind: 'autosave',
+                index: 0,
+                title: (autoItem && autoItem.title) ? String(autoItem.title) : 'Empty',
+                dateMs: (autoItem && autoItem.date) ? Number(autoItem.date) : 0,
+                occupied: !!(autoItem && (autoItem.title || autoItem.date))
+              });
+              for (var sIdx = 1; sIdx <= maxSlot; sIdx++) {
+                var sItem = bySlot[sIdx] || null;
+                out.push({
+                  kind: 'slot',
+                  index: sIdx - 1,
+                  title: (sItem && sItem.title) ? String(sItem.title) : 'Empty',
+                  dateMs: (sItem && sItem.date) ? Number(sItem.date) : 0,
+                  occupied: !!(sItem && (sItem.title || sItem.date))
+                });
+              }
+              return JSON.stringify(out);
+            }
+          }
           var SC = window.SugarCube;
           if (SC && SC.Save && typeof SC.Save.get === 'function') {
             var all = SC.Save.get();
@@ -1436,6 +1493,36 @@ struct WebViewContainer: UIViewRepresentable {
           el.click();
           window.__dolScheduleHUD && window.__dolScheduleHUD(120);
           return true;
+        }
+        return false;
+      };
+
+      window.__dolOpenOverlayByKey = function(key) {
+        try {
+          var targetKey = String(key || '').toLowerCase();
+          var btns = document.querySelectorAll('#startCaption button, #overlayButtons button, #ui-bar-body button');
+          for (var i = 0; i < btns.length; i++) {
+            var el = btns[i];
+            if (!el || el.disabled) continue;
+            var label = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (normalizeBtnKey(label) === targetKey) {
+              el.click();
+              window.__dolScheduleHUD && window.__dolScheduleHUD(120, false);
+              return true;
+            }
+          }
+          if (typeof window.overlayReplace === 'function') {
+            window.overlayReplace(targetKey);
+            window.__dolScheduleHUD && window.__dolScheduleHUD(120, false);
+            return true;
+          }
+          if (targetKey === 'saves' && window.SugarCube && window.SugarCube.UI && typeof window.SugarCube.UI.saves === 'function') {
+            window.SugarCube.UI.saves();
+            window.__dolScheduleHUD && window.__dolScheduleHUD(120, false);
+            return true;
+          }
+        } catch (err) {
+          postLog('warn', ['Open overlay failed:', err]);
         }
         return false;
       };
@@ -1819,8 +1906,10 @@ struct WebViewContainer: UIViewRepresentable {
           var passage = (SC && SC.State && SC.State.passage) ? String(SC.State.passage) : '';
           var overlayButtonsEl = document.getElementById('overlayButtons');
           var isInGame = !!(V && passage && passage !== 'Start' && V.intro !== 1 && overlayButtonsEl);
+          var isStartScreen = !isInGame && (passage === 'Start' || !!document.getElementById('startCaption'));
 
           document.documentElement.classList.toggle('dol-ios-native-hud-active', !!(window.__dolNativeUIRequested && isInGame));
+          document.documentElement.classList.toggle('dol-ios-start-bar-active', !!(window.__dolNativeUIRequested && isStartScreen));
 
           var timeText = '';
           var dateText = '';
@@ -1885,6 +1974,7 @@ struct WebViewContainer: UIViewRepresentable {
 
           var payload = {
             isInGame: isInGame,
+            isStartScreen: isStartScreen,
             passageTitle: passage,
             location: (V && V.location) ? String(V.location).replace(/_/g, ' ') : passage,
             timeText: timeText,
@@ -2000,6 +2090,11 @@ struct WebViewContainer: UIViewRepresentable {
           if (window.jQuery && window.jQuery(document)) {
             window.jQuery(document).on(':passageend :passagedisplay', function() {
               blankPortraitRetries = 0;
+              var ov = document.getElementById('customOverlay') || document.querySelector('.customOverlay');
+              var ovOpen = !!(ov && !ov.classList.contains('hidden') && ov.style.display !== 'none' && ov.innerHTML.trim().length > 0);
+              if (!ovOpen) {
+                try { window.scrollTo(0, 0); } catch (_) {}
+              }
               window.__dolScheduleHUD(220, true);
               setTimeout(function() { window.__dolScheduleHUD(50, true); }, 750);
               setTimeout(function() {

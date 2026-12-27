@@ -1006,6 +1006,96 @@ struct NativeIPhoneBottomBar: View {
     }
 }
 
+// MARK: - Main Menu (Start Screen) Floating Liquid Glass Action Bar
+
+struct NativeStartScreenBar: View {
+    @ObservedObject var hud: GameHUDState
+    @ObservedObject var modStore: ModStore
+    @ObservedObject var cloudSync: CloudSyncManager
+    @ObservedObject var catalog: ModCatalogService
+    let onOpenOverlay: (String) -> Void
+    let onCloseOverlay: () -> Void
+    let onQuickLoad: () -> Void
+    let onOpenManager: () -> Void
+
+    var body: some View {
+        LiquidGlassGroup(spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 2) {
+                    if hud.hasActiveOverlay {
+                        Button(action: onCloseOverlay) {
+                            Label("Close Menu", systemImage: "xmark.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+                    } else {
+                        startBarButton(label: "Saves", icon: "square.and.arrow.down.fill") {
+                            onOpenOverlay("saves")
+                        }
+                        if hud.hasQuickSave {
+                            startBarButton(label: "Quick Load", icon: "arrow.counterclockwise.circle.fill", accent: true) {
+                                onQuickLoad()
+                            }
+                        }
+                        startBarButton(label: "Options", icon: "gearshape.fill") {
+                            onOpenOverlay("options")
+                        }
+                        startBarButton(label: "Feats", icon: "trophy.fill") {
+                            onOpenOverlay("feats")
+                        }
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .liquidGlassCapsule(interactive: true)
+
+                Button(action: onOpenManager) {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: modStore.pendingReload ? "arrow.clockwise" : "slider.horizontal.3")
+                            .font(.system(size: 18, weight: .semibold))
+                            .frame(width: 50, height: 50)
+                        if cloudSync.pendingRemoteUpdate != nil || !catalog.availableUpdates.isEmpty || catalog.availableAppUpdate != nil || modStore.pendingReload {
+                            Circle()
+                                .fill(cloudSync.pendingRemoteUpdate != nil ? Color.cyan : Color.orange)
+                                .frame(width: 8, height: 8)
+                                .offset(x: -9, y: 9)
+                        }
+                    }
+                    .foregroundStyle(modStore.pendingReload ? Color.accentColor : .primary)
+                }
+                .buttonStyle(.plain)
+                .liquidGlassCircle(interactive: true, tint: modStore.pendingReload ? .accentColor : nil)
+                .accessibilityLabel("Open DoL Manager")
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        }
+    }
+
+    private func startBarButton(label: String, icon: String, accent: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                Text(label)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .foregroundStyle(accent ? Color.accentColor : .primary)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
 // MARK: - Full-Screen Pinch-to-Zoom Character Portrait & Status Sheet
 
 struct CharacterPortraitSheet: View {

@@ -990,12 +990,25 @@ struct ControlSheetView: View {
             }
 
             Section {
-                Picker("Filter", selection: $logFilter) {
-                    Text("All").tag(0)
-                    Text("Warn/Err").tag(1)
-                    Text("ModLoader").tag(2)
+                HStack(spacing: 4) {
+                    ForEach([(0, "All"), (1, "Warn/Err"), (2, "ModLoader")], id: \.0) { idx, label in
+                        Button {
+                            logFilter = idx
+                        } label: {
+                            Text(label)
+                                .font(.caption.weight(logFilter == idx ? .semibold : .medium))
+                                .foregroundStyle(logFilter == idx ? .white : .primary)
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                                .background(
+                                    logFilter == idx ? Color.accentColor : Color.secondary.opacity(0.14),
+                                    in: Capsule()
+                                )
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .pickerStyle(.segmented)
+                .padding(.vertical, 2)
 
                 let visibleLogs = filteredLogs
                 if visibleLogs.isEmpty {
@@ -1032,6 +1045,7 @@ struct ControlSheetView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .confirmationDialog("Clear extracted disk image overlay?", isPresented: $confirmClearOverlay) {
             Button("Clear img-overrides/ & Reload", role: .destructive) {
                 modStore.clearDiskOverlay()
