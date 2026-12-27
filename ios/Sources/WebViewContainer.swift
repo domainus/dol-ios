@@ -714,6 +714,24 @@ struct WebViewContainer: UIViewRepresentable {
           '  .settingsGrid { grid-template-columns: 1fr !important; }',
           '  #ui-dialog { max-width: calc(100vw - 24px) !important; left: 12px !important; right: 12px !important; width: auto !important; }',
           '  table { max-width: 100% !important; }',
+          '  html:not(.dol-ios-native-hud-active) #ui-bar:not(.stowed) {',
+          '    width: min(272px, 84vw) !important;',
+          '    max-width: 84vw !important;',
+          '  }',
+          '  html:not(.dol-ios-native-hud-active) #ui-bar-body {',
+          '    padding-bottom: 48px !important;',
+          '  }',
+          '  html:not(.dol-ios-native-hud-active) #stats {',
+          '    height: auto !important;',
+          '    min-height: 28px !important;',
+          '    overflow: visible !important;',
+          '    padding: 4px 6px !important;',
+          '  }',
+          '  html:not(.dol-ios-native-hud-active) #stats .centered-elements {',
+          '    flex-wrap: wrap !important;',
+          '    gap: 4px 8px !important;',
+          '    justify-content: center !important;',
+          '  }',
           '  html:not(.dol-ios-native-hud-active) #ui-bar.stowed ~ #story {',
           '    margin: 0 !important;',
           '    padding: 12px 12px 24px 44px !important;',
@@ -1151,11 +1169,11 @@ struct WebViewContainer: UIViewRepresentable {
           '  background-color: var(--dol-bg) !important;',
           '  color: var(--dol-text) !important;',
           '  font-family: var(--dol-font) !important;',
-          '  line-height: 1.62;',
           '  -webkit-font-smoothing: antialiased;',
           '  font-variant-numeric: tabular-nums;',
           '}',
-          'html.dol-ios-apple-theme #story { padding-top: 0.75rem; }',
+          'html.dol-ios-apple-theme #ui-bar { line-height: normal !important; }',
+          'html.dol-ios-apple-theme #story { padding-top: 0.75rem; line-height: 1.62; }',
           'html.dol-ios-apple-theme #passages { line-height: 1.66; }',
           'html.dol-ios-apple-theme a.link-internal {',
           '  color: var(--dol-accent) !important;',
@@ -1379,7 +1397,7 @@ struct WebViewContainer: UIViewRepresentable {
           var V = (SC && SC.State && SC.State.variables) ? SC.State.variables : null;
           var passage = (SC && SC.State && SC.State.passage) ? String(SC.State.passage) : '';
           var overlayButtonsEl = document.getElementById('overlayButtons');
-          var isInGame = !!(V && passage && passage !== 'Start' && passage !== 'Start2' && V.intro !== 1 && overlayButtonsEl);
+          var isInGame = !!(V && passage && passage !== 'Start' && V.intro !== 1 && overlayButtonsEl);
 
           document.documentElement.classList.toggle('dol-ios-native-hud-active', !!(window.__dolNativeUIRequested && isInGame));
 
@@ -1482,11 +1500,56 @@ struct WebViewContainer: UIViewRepresentable {
           }
         }
 
-        // Listen to SugarCube passage events via jQuery when available
+        // Auto-retry transient local 127.0.0.1 img/ load errors (e.g. app resume socket hiccup)
+        document.addEventListener('error', function(ev) {
+          var target = ev.target;
+          if (!target || target.tagName !== 'IMG') return;
+          var src = target.getAttribute('src') || '';
+          if (!src || src.indexOf('data:') === 0 || src.indexOf('blob:') === 0) return;
+          var tries = parseInt(target.dataset.dolImgRetry || '0', 10);
+          if (tries >= 2) return;
+          target.dataset.dolImgRetry = String(tries + 1);
+          var clean = src.split('?')[0];
+          setTimeout(function() {
+            target.setAttribute('src', clean + '?dolr=' + (tries + 1));
+          }, 150 * (tries + 1));
+        }, true);
+
+        // Listen to SugarCube passage events via jQuery when available and wrap canvas image loader retry
         var hookInterval = setInterval(function() {
+          if (window.Renderer && window.Renderer.ImageLoader && !window.Renderer.ImageLoader.__dolRetryWrapped) {
+            var loader = window.Renderer.ImageLoader;
+            var origLoader = loader.loadImage;
+            if (typeof origLoader === 'function') {
+              loader.__dolRetryWrapped = true;
+              loader.loadImage = function(src, layer, successCallback, errorCallback) {
+                var attempts = 0;
+                function run(currentSrc) {
+                  origLoader.call(loader, currentSrc, layer, successCallback, function(failedSrc, failedLayer, event) {
+                    if (typeof src === 'string' && src.indexOf('data:') !== 0 && src.indexOf('blob:') !== 0 && attempts < 2) {
+                      attempts += 1;
+                      var base = src.split('?')[0];
+                      setTimeout(function() { run(base + '?dolr=' + attempts); }, 150 * attempts);
+                    } else if (typeof errorCallback === 'function') {
+                      postLog('warn', ['Canvas sprite failed:', String(src)]);
+                      errorCallback(failedSrc, failedLayer, event);
+                    }
+                  });
+                }
+                run(src);
+              };
+            }
+          }
           if (window.jQuery && window.jQuery(document)) {
             window.jQuery(document).on(':passageend :passagedisplay', function() {
               window.__dolScheduleHUD(200, true);
+              setTimeout(function() {
+                if (window.Errors && Array.isArray(window.Errors.log) && window.Errors.log.length > 0 && !window.__dolReportedErrCount) {
+                  window.__dolReportedErrCount = window.Errors.log.length;
+                  var last = window.Errors.log[window.Errors.log.length - 1];
+                  postLog('error', ['DoL Errors.log:', typeof last === 'string' ? last : (last && last.message ? last.message : String(last))]);
+                }
+              }, 800);
             });
             clearInterval(hookInterval);
             window.__dolScheduleHUD(150, true);

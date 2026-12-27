@@ -17,16 +17,25 @@ final class LocalGameServer {
         return UInt16(41000 + (hash % 8000))
     }
 
-    private static let streamChunkSize = 256 * 1024 // 256 KB chunks for large files (.mod.zip)
-    private static let smallFileThreshold: UInt64 = 256 * 1024
+    private static let streamChunkSize = 256 * 1024 // 256 KB chunks for large files (.mod.zip / index.html)
+    private static let smallFileThreshold: UInt64 = 512 * 1024
+    private static let keepAliveTimeoutSeconds: TimeInterval = 15.0
+    private static let maxRequestsPerConnection = 500
 
     let port: UInt16
     var onMissingAsset: ((String) -> Void)?
 
     private let listenerQueue = DispatchQueue(label: "com.domainus.dol.server.listener")
-    private let connectionQueue = DispatchQueue(label: "com.domainus.dol.server.connections", attributes: .concurrent)
+    private let connectionQueue = DispatchQueue(label: "com.domainus.dol.server.connections", qos: .userInitiated)
     private let indexQueue = DispatchQueue(label: "com.domainus.dol.server.index", qos: .utility)
-    private let fileOpenSemaphore = DispatchSemaphore(value: 24) // Stay well under iOS 256 FD limit during sprite bursts
+    private let fileIOQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "com.domainus.dol.server.fileio"
+        q.maxConcurrentOperationCount = 8 // Bounded FDs without blocking GCD threads
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+
     private let configLock = NSLock()
     private var config: ServerRouteConfig
     private var caseIndexRootPath: String?
@@ -103,7 +112,7 @@ final class LocalGameServer {
         if let cached, FileManager.default.fileExists(atPath: cached.path) {
             return cached
         }
-        // Fallback walk by component if index is still building on cold start
+        // Fallback walk by component while index warms up on cold start
         var current = root.standardizedFileURL
         for component in relativePath.split(separator: "/").map(String.init) {
             let direct = current.appendingPathComponent(component)
@@ -196,6 +205,9 @@ final class LocalGameServer {
         }
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
+        if let tcpOpts = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
+            tcpOpts.noDelay = true
+        }
         params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
 
         do {
@@ -228,47 +240,99 @@ final class LocalGameServer {
         }
     }
 
-    private func handleConnection(_ connection: NWConnection) {
-        connection.start(queue: connectionQueue)
-        receiveRequest(on: connection, buffer: Data())
-    }
+    // MARK: - HTTP/1.1 Persistent Keep-Alive Connection Session
 
-    private func receiveRequest(on connection: NWConnection, buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
-            guard let self else {
-                connection.cancel()
-                return
+    private final class ConnectionSession {
+        let connection: NWConnection
+        let queue: DispatchQueue
+        var buffer = Data()
+        var requestsServed = 0
+        var isClosed = false
+        private var idleWorkItem: DispatchWorkItem?
+
+        init(connection: NWConnection, queue: DispatchQueue) {
+            self.connection = connection
+            self.queue = queue
+        }
+
+        func resetIdleTimer(timeout: TimeInterval = LocalGameServer.keepAliveTimeoutSeconds) {
+            idleWorkItem?.cancel()
+            guard !isClosed else { return }
+            let item = DispatchWorkItem { [weak self] in
+                self?.closeImmediately()
             }
+            idleWorkItem = item
+            queue.asyncAfter(deadline: .now() + timeout, execute: item)
+        }
 
-            var accumulated = buffer
-            if let data {
-                accumulated.append(data)
-            }
+        func cancelIdleTimer() {
+            idleWorkItem?.cancel()
+            idleWorkItem = nil
+        }
 
-            let headerDelimiter = Data([13, 10, 13, 10]) // \r\n\r\n
-            if let range = accumulated.range(of: headerDelimiter) {
-                let headerData = accumulated.subdata(in: 0..<range.lowerBound)
-                self.processRequest(headerData: headerData, connection: connection)
-                return
-            }
-
-            if isComplete || error != nil || accumulated.count > 65536 {
-                self.sendSmallResponse(
-                    connection: connection,
-                    status: "400 Bad Request",
-                    contentType: "text/plain; charset=utf-8",
-                    body: Data("Bad Request".utf8),
-                    cacheControl: "no-store",
-                    headOnly: false
-                )
-                return
-            }
-
-            self.receiveRequest(on: connection, buffer: accumulated)
+        func closeImmediately() {
+            guard !isClosed else { return }
+            isClosed = true
+            cancelIdleTimer()
+            connection.cancel()
         }
     }
 
-    private func parseRequestLine(_ line: String) -> (method: String, target: String)? {
+    private func handleConnection(_ connection: NWConnection) {
+        let session = ConnectionSession(connection: connection, queue: connectionQueue)
+        connection.start(queue: connectionQueue)
+        session.resetIdleTimer()
+        readNextRequest(session: session)
+    }
+
+    private func readNextRequest(session: ConnectionSession) {
+        guard !session.isClosed else { return }
+
+        let headerDelimiter = Data([13, 10, 13, 10]) // \r\n\r\n
+        if let range = session.buffer.range(of: headerDelimiter) {
+            let headerData = session.buffer.subdata(in: 0..<range.lowerBound)
+            session.buffer = Data(session.buffer[range.upperBound...])
+            session.cancelIdleTimer()
+            processRequest(headerData: headerData, session: session)
+            return
+        }
+
+        session.resetIdleTimer()
+        session.connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+            guard let self, !session.isClosed else { return }
+
+            if let data, !data.isEmpty {
+                session.buffer.append(data)
+            }
+
+            if let range = session.buffer.range(of: headerDelimiter) {
+                let headerData = session.buffer.subdata(in: 0..<range.lowerBound)
+                session.buffer = Data(session.buffer[range.upperBound...])
+                session.cancelIdleTimer()
+                self.processRequest(headerData: headerData, session: session)
+                return
+            }
+
+            if isComplete || error != nil {
+                if session.buffer.isEmpty {
+                    // Client cleanly closed an idle keep-alive or speculative socket
+                    session.closeImmediately()
+                } else {
+                    self.sendError(session: session, status: "400 Bad Request", message: "Bad Request", keepAlive: false)
+                }
+                return
+            }
+
+            if session.buffer.count > 65536 {
+                self.sendError(session: session, status: "431 Request Header Fields Too Large", message: "Headers too large", keepAlive: false)
+                return
+            }
+
+            self.readNextRequest(session: session)
+        }
+    }
+
+    private func parseRequestLine(_ line: String) -> (method: String, target: String, version: String)? {
         guard let firstSpace = line.firstIndex(of: " ") else { return nil }
         let method = String(line[..<firstSpace]).uppercased()
         let rest = line[line.index(after: firstSpace)...].trimmingCharacters(in: .whitespaces)
@@ -276,54 +340,66 @@ final class LocalGameServer {
             let suffix = rest[rest.index(after: lastSpace)...]
             if suffix.uppercased().hasPrefix("HTTP/") {
                 let target = String(rest[..<lastSpace])
-                return (method, target)
+                return (method, target, suffix.uppercased())
             }
         }
-        return (method, String(rest))
+        return (method, String(rest), "HTTP/1.1")
     }
 
-    private func processRequest(headerData: Data, connection: NWConnection) {
+    private func processRequest(headerData: Data, session: ConnectionSession) {
+        session.requestsServed += 1
+
         guard let headerString = String(data: headerData, encoding: .utf8) else {
-            sendError(connection: connection, status: "400 Bad Request", message: "Invalid HTTP request")
+            sendError(session: session, status: "400 Bad Request", message: "Invalid HTTP request", keepAlive: false)
             return
         }
         let lines = headerString.components(separatedBy: "\r\n")
         guard let firstLine = lines.first,
               let parsed = parseRequestLine(firstLine) else {
-            sendError(connection: connection, status: "400 Bad Request", message: "Malformed request line")
+            sendError(session: session, status: "400 Bad Request", message: "Malformed request line", keepAlive: false)
             return
+        }
+
+        var rangeHeader: String?
+        var connectionHeader: String?
+        for line in lines.dropFirst() {
+            if let colon = line.firstIndex(of: ":") {
+                let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                if key == "range" {
+                    rangeHeader = value
+                } else if key == "connection" {
+                    connectionHeader = value.lowercased()
+                }
+            }
+        }
+
+        let underLimit = session.requestsServed < Self.maxRequestsPerConnection
+        let wantsKeepAlive: Bool
+        if parsed.version == "HTTP/1.0" {
+            wantsKeepAlive = underLimit && (connectionHeader?.contains("keep-alive") == true)
+        } else {
+            wantsKeepAlive = underLimit && (connectionHeader?.contains("close") != true)
         }
 
         let method = parsed.method
         if method == "OPTIONS" {
-            let corsHeaders = """
-            HTTP/1.1 204 No Content\r
-            Access-Control-Allow-Origin: *\r
-            Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r
-            Access-Control-Allow-Headers: *\r
-            Connection: close\r
-            \r\n
-            """
-            sendFinalAndDrain(connection: connection, data: Data(corsHeaders.utf8))
+            var corsHeaders = "HTTP/1.1 204 No Content\r\n"
+            corsHeaders += "Content-Length: 0\r\n"
+            corsHeaders += "Access-Control-Allow-Origin: *\r\n"
+            corsHeaders += "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n"
+            corsHeaders += "Access-Control-Allow-Headers: *\r\n"
+            corsHeaders += connectionHeaderLines(keepAlive: wantsKeepAlive)
+            corsHeaders += "\r\n"
+            sendPayload(Data(corsHeaders.utf8), session: session, keepAlive: wantsKeepAlive)
             return
         }
 
         guard method == "GET" || method == "HEAD" else {
-            sendError(connection: connection, status: "405 Method Not Allowed", message: "Method Not Allowed")
+            sendError(session: session, status: "405 Method Not Allowed", message: "Method Not Allowed", keepAlive: wantsKeepAlive)
             return
         }
         let headOnly = (method == "HEAD")
-
-        var rangeHeader: String?
-        for line in lines.dropFirst() {
-            if let colon = line.firstIndex(of: ":") {
-                let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-                if key == "range" {
-                    rangeHeader = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                    break
-                }
-            }
-        }
 
         let rawTarget = parsed.target
         let pathOnly = rawTarget.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawTarget
@@ -336,12 +412,13 @@ final class LocalGameServer {
             let list = buildModList(config: cfg)
             let data = (try? JSONSerialization.data(withJSONObject: list, options: [])) ?? Data("[]".utf8)
             sendSmallResponse(
-                connection: connection,
+                session: session,
                 status: "200 OK",
                 contentType: "application/json; charset=utf-8",
                 body: data,
                 cacheControl: "no-store",
-                headOnly: headOnly
+                headOnly: headOnly,
+                keepAlive: wantsKeepAlive
             )
             return
         }
@@ -354,10 +431,10 @@ final class LocalGameServer {
                   !filename.contains(".."),
                   let fileURL = safeJoin(base: cfg.modsDirectory, relativePath: filename),
                   FileManager.default.fileExists(atPath: fileURL.path) else {
-                sendError(connection: connection, status: "404 Not Found", message: "Mod not found")
+                sendError(session: session, status: "404 Not Found", message: "Mod not found", keepAlive: wantsKeepAlive)
                 return
             }
-            serveFile(fileURL, connection: connection, cacheControl: "no-store", headOnly: headOnly, rangeHeader: rangeHeader)
+            serveFile(fileURL, session: session, cacheControl: "no-store", headOnly: headOnly, rangeHeader: rangeHeader, keepAlive: wantsKeepAlive)
             return
         }
 
@@ -366,22 +443,23 @@ final class LocalGameServer {
             guard let gameRoot = cfg.activeGameRoot,
                   let entryURL = ModStore.resolveEntryHTML(in: gameRoot) else {
                 sendSmallResponse(
-                    connection: connection,
+                    session: session,
                     status: "200 OK",
                     contentType: "text/html; charset=utf-8",
                     body: Data(Self.missingBundleHTML.utf8),
                     cacheControl: "no-store",
-                    headOnly: headOnly
+                    headOnly: headOnly,
+                    keepAlive: wantsKeepAlive
                 )
                 return
             }
-            serveFile(entryURL, connection: connection, cacheControl: "no-store", headOnly: headOnly, rangeHeader: rangeHeader)
+            serveFile(entryURL, session: session, cacheControl: "no-store", headOnly: headOnly, rangeHeader: rangeHeader, keepAlive: wantsKeepAlive)
             return
         }
 
         // Normalize leading slashes and `.` segments (e.g. `./img/ui/reload.png` -> `img/ui/reload.png`)
         guard let normalizedRel = normalizeRelativePath(decodedPath) else {
-            sendError(connection: connection, status: "400 Bad Request", message: "Invalid path")
+            sendError(session: session, status: "400 Bad Request", message: "Invalid path", keepAlive: wantsKeepAlive)
             return
         }
 
@@ -391,7 +469,7 @@ final class LocalGameServer {
             if let overrideURL = safeJoin(base: cfg.imgOverridesDirectory, relativePath: imgRel) {
                 var isDir: ObjCBool = false
                 if FileManager.default.fileExists(atPath: overrideURL.path, isDirectory: &isDir), !isDir.boolValue {
-                    serveFile(overrideURL, connection: connection, cacheControl: "public, max-age=3600", headOnly: headOnly, rangeHeader: rangeHeader)
+                    serveFile(overrideURL, session: session, cacheControl: "public, max-age=3600", headOnly: headOnly, rangeHeader: rangeHeader, keepAlive: wantsKeepAlive)
                     return
                 }
             }
@@ -400,7 +478,7 @@ final class LocalGameServer {
         // 5. Static game assets from active game root (with case-insensitive APFS fallback)
         guard let gameRoot = cfg.activeGameRoot,
               let directURL = safeJoin(base: gameRoot, relativePath: normalizedRel) else {
-            sendError(connection: connection, status: "404 Not Found", message: "Not Found")
+            sendError(session: session, status: "404 Not Found", message: "Not Found", keepAlive: wantsKeepAlive)
             return
         }
 
@@ -416,13 +494,20 @@ final class LocalGameServer {
             if normalizedRel.hasPrefix("img/") {
                 onMissingAsset?(normalizedRel)
             }
-            sendError(connection: connection, status: "404 Not Found", message: "Not Found")
+            sendError(session: session, status: "404 Not Found", message: "Not Found", keepAlive: wantsKeepAlive)
             return
         }
 
         let isHTML = assetURL.pathExtension.lowercased() == "html"
         let cache = isHTML ? "no-store" : "public, max-age=3600"
-        serveFile(assetURL, connection: connection, cacheControl: cache, headOnly: headOnly, rangeHeader: rangeHeader)
+        serveFile(assetURL, session: session, cacheControl: cache, headOnly: headOnly, rangeHeader: rangeHeader, keepAlive: wantsKeepAlive)
+    }
+
+    private func connectionHeaderLines(keepAlive: Bool) -> String {
+        if keepAlive {
+            return "Connection: keep-alive\r\nKeep-Alive: timeout=\(Int(Self.keepAliveTimeoutSeconds)), max=\(Self.maxRequestsPerConnection)\r\n"
+        }
+        return "Connection: close\r\n"
     }
 
     private func buildModList(config: ServerRouteConfig) -> [String] {
@@ -490,224 +575,240 @@ final class LocalGameServer {
         return (start, min(end, totalSize - 1))
     }
 
-    /// Serves small assets in one bounded read (immediately releasing the file descriptor) and streams
-    /// large files (>256 KB, such as `.mod.zip` archives) in 256 KB chunks.
+    /// Serves small assets (<=512 KB, including all sprites/icons) on a bounded file I/O queue
+    /// and streams large files (.mod.zip, index.html) in 256 KB chunks over persistent HTTP/1.1 connections.
     private func serveFile(
         _ fileURL: URL,
-        connection: NWConnection,
+        session: ConnectionSession,
         cacheControl: String,
         headOnly: Bool,
-        rangeHeader: String?
+        rangeHeader: String?,
+        keepAlive: Bool
     ) {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
-              let sizeNum = attrs[.size] as? NSNumber else {
-            sendError(connection: connection, status: "500 Internal Server Error", message: "Stat error")
-            return
-        }
-        let totalSize = sizeNum.uint64Value
-        let contentType = mimeType(for: fileURL.pathExtension)
+        fileIOQueue.addOperation { [weak self] in
+            guard let self, !session.isClosed else { return }
 
-        let startOffset: UInt64
-        let lengthToSend: UInt64
-        var statusLine = "200 OK"
-        var extraHeaders = ""
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+                  let sizeNum = attrs[.size] as? NSNumber else {
+                self.connectionQueue.async {
+                    self.sendError(session: session, status: "500 Internal Server Error", message: "Stat error", keepAlive: keepAlive)
+                }
+                return
+            }
+            let totalSize = sizeNum.uint64Value
+            let contentType = self.mimeType(for: fileURL.pathExtension)
 
-        if let byteRange = parseByteRange(rangeHeader, totalSize: totalSize) {
-            startOffset = byteRange.start
-            lengthToSend = byteRange.end - byteRange.start + 1
-            statusLine = "206 Partial Content"
-            extraHeaders = "Content-Range: bytes \(byteRange.start)-\(byteRange.end)/\(totalSize)\r\n"
-        } else {
-            startOffset = 0
-            lengthToSend = totalSize
-        }
+            let startOffset: UInt64
+            let lengthToSend: UInt64
+            var statusLine = "200 OK"
+            var extraHeaders = ""
 
-        var header = "HTTP/1.1 \(statusLine)\r\n"
-        header += "Content-Type: \(contentType)\r\n"
-        header += "Content-Length: \(lengthToSend)\r\n"
-        header += "Accept-Ranges: bytes\r\n"
-        header += extraHeaders
-        header += "Cache-Control: \(cacheControl)\r\n"
-        header += "Access-Control-Allow-Origin: *\r\n"
-        header += "Connection: close\r\n\r\n"
+            if let byteRange = self.parseByteRange(rangeHeader, totalSize: totalSize) {
+                startOffset = byteRange.start
+                lengthToSend = byteRange.end - byteRange.start + 1
+                statusLine = "206 Partial Content"
+                extraHeaders = "Content-Range: bytes \(byteRange.start)-\(byteRange.end)/\(totalSize)\r\n"
+            } else {
+                startOffset = 0
+                lengthToSend = totalSize
+            }
 
-        if headOnly || lengthToSend == 0 {
-            sendFinalAndDrain(connection: connection, data: Data(header.utf8))
-            return
-        }
+            var header = "HTTP/1.1 \(statusLine)\r\n"
+            header += "Content-Type: \(contentType)\r\n"
+            header += "Content-Length: \(lengthToSend)\r\n"
+            header += "Accept-Ranges: bytes\r\n"
+            header += extraHeaders
+            header += "Cache-Control: \(cacheControl)\r\n"
+            header += "Access-Control-Allow-Origin: *\r\n"
+            header += self.connectionHeaderLines(keepAlive: keepAlive)
+            header += "\r\n"
 
-        // Fast path for small PNG/CSS/JS sprites: read atomically under semaphore and close FD immediately
-        if totalSize <= Self.smallFileThreshold && startOffset == 0 {
-            fileOpenSemaphore.wait()
-            let fileData: Data?
+            if headOnly || lengthToSend == 0 {
+                self.connectionQueue.async {
+                    self.sendPayload(Data(header.utf8), session: session, keepAlive: keepAlive)
+                }
+                return
+            }
+
+            // Fast path for all sprites/icons/CSS/JS (<=512 KB): single bounded read, FD closes immediately
+            if totalSize <= Self.smallFileThreshold && startOffset == 0 {
+                guard let body = try? Data(contentsOf: fileURL) else {
+                    self.connectionQueue.async {
+                        self.sendError(session: session, status: "500 Internal Server Error", message: "Read error", keepAlive: keepAlive)
+                    }
+                    return
+                }
+                var payload = Data(capacity: header.utf8.count + body.count)
+                payload.append(contentsOf: header.utf8)
+                payload.append(body)
+                self.connectionQueue.async {
+                    self.sendPayload(payload, session: session, keepAlive: keepAlive)
+                }
+                return
+            }
+
+            // Streaming path for large files (index.html, .mod.zip, audio/video)
+            guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+                self.connectionQueue.async {
+                    self.sendError(session: session, status: "500 Internal Server Error", message: "Open error", keepAlive: keepAlive)
+                }
+                return
+            }
             do {
-                fileData = try Data(contentsOf: fileURL)
+                if startOffset > 0 {
+                    try handle.seek(toOffset: startOffset)
+                }
             } catch {
-                fileData = nil
-            }
-            fileOpenSemaphore.signal()
-
-            guard let body = fileData else {
-                sendError(connection: connection, status: "500 Internal Server Error", message: "Read error")
-                return
-            }
-            var payload = Data(header.utf8)
-            payload.append(body)
-            sendFinalAndDrain(connection: connection, data: payload)
-            return
-        }
-
-        // Streaming path for large files (.mod.zip, index.html, audio/video)
-        fileOpenSemaphore.wait()
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
-            fileOpenSemaphore.signal()
-            sendError(connection: connection, status: "500 Internal Server Error", message: "Open error")
-            return
-        }
-        do {
-            if startOffset > 0 {
-                try handle.seek(toOffset: startOffset)
-            }
-        } catch {
-            try? handle.close()
-            fileOpenSemaphore.signal()
-            sendError(connection: connection, status: "500 Internal Server Error", message: "Seek error")
-            return
-        }
-
-        connection.send(content: Data(header.utf8), completion: .contentProcessed { [weak self] error in
-            guard let self, error == nil else {
                 try? handle.close()
-                self?.fileOpenSemaphore.signal()
-                connection.cancel()
+                self.connectionQueue.async {
+                    self.sendError(session: session, status: "500 Internal Server Error", message: "Seek error", keepAlive: keepAlive)
+                }
                 return
             }
-            self.sendNextChunk(handle: handle, remaining: lengthToSend, connection: connection)
+
+            self.connectionQueue.async {
+                guard !session.isClosed else {
+                    try? handle.close()
+                    return
+                }
+                session.connection.send(content: Data(header.utf8), completion: .contentProcessed { [weak self] error in
+                    guard let self, error == nil, !session.isClosed else {
+                        try? handle.close()
+                        session.closeImmediately()
+                        return
+                    }
+                    self.sendNextChunk(handle: handle, remaining: lengthToSend, session: session, keepAlive: keepAlive)
+                })
+            }
+        }
+    }
+
+    private func sendNextChunk(handle: FileHandle, remaining: UInt64, session: ConnectionSession, keepAlive: Bool) {
+        if remaining == 0 || session.isClosed {
+            try? handle.close()
+            if !session.isClosed {
+                finishResponse(session: session, keepAlive: keepAlive)
+            }
+            return
+        }
+
+        fileIOQueue.addOperation { [weak self] in
+            guard let self, !session.isClosed else {
+                try? handle.close()
+                return
+            }
+
+            let toRead = Int(min(UInt64(Self.streamChunkSize), remaining))
+            let chunk: Data
+            do {
+                chunk = (try handle.read(upToCount: toRead)) ?? Data()
+            } catch {
+                try? handle.close()
+                self.connectionQueue.async { session.closeImmediately() }
+                return
+            }
+
+            if chunk.isEmpty {
+                try? handle.close()
+                self.connectionQueue.async {
+                    self.finishResponse(session: session, keepAlive: keepAlive)
+                }
+                return
+            }
+
+            let nextRemaining = remaining - UInt64(chunk.count)
+            if nextRemaining == 0 {
+                try? handle.close()
+            }
+
+            self.connectionQueue.async {
+                guard !session.isClosed else { return }
+                session.connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
+                    guard let self, error == nil, !session.isClosed else {
+                        if nextRemaining > 0 { try? handle.close() }
+                        session.closeImmediately()
+                        return
+                    }
+                    if nextRemaining == 0 {
+                        self.finishResponse(session: session, keepAlive: keepAlive)
+                    } else {
+                        self.sendNextChunk(handle: handle, remaining: nextRemaining, session: session, keepAlive: keepAlive)
+                    }
+                })
+            }
+        }
+    }
+
+    private func sendPayload(_ data: Data, session: ConnectionSession, keepAlive: Bool) {
+        guard !session.isClosed else { return }
+        session.connection.send(content: data, completion: .contentProcessed { [weak self] error in
+            guard let self else { return }
+            if error != nil || session.isClosed {
+                session.closeImmediately()
+                return
+            }
+            self.finishResponse(session: session, keepAlive: keepAlive)
         })
     }
 
-    private func sendNextChunk(handle: FileHandle, remaining: UInt64, connection: NWConnection) {
-        if remaining == 0 {
-            try? handle.close()
-            fileOpenSemaphore.signal()
-            finishGracefully(connection: connection)
+    private func finishResponse(session: ConnectionSession, keepAlive: Bool) {
+        guard !session.isClosed else { return }
+        if keepAlive {
+            readNextRequest(session: session)
             return
         }
-
-        let toRead = Int(min(UInt64(Self.streamChunkSize), remaining))
-        let chunk: Data
-        do {
-            chunk = (try handle.read(upToCount: toRead)) ?? Data()
-        } catch {
-            try? handle.close()
-            fileOpenSemaphore.signal()
-            connection.cancel()
-            return
-        }
-
-        if chunk.isEmpty {
-            try? handle.close()
-            fileOpenSemaphore.signal()
-            finishGracefully(connection: connection)
-            return
-        }
-
-        let nextRemaining = remaining - UInt64(chunk.count)
-        let isLast = (nextRemaining == 0)
-        if isLast {
-            try? handle.close()
-            fileOpenSemaphore.signal()
-            sendFinalAndDrain(connection: connection, data: chunk)
-        } else {
-            connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
-                guard let self, error == nil else {
-                    try? handle.close()
-                    self?.fileOpenSemaphore.signal()
-                    connection.cancel()
-                    return
-                }
-                self.sendNextChunk(handle: handle, remaining: nextRemaining, connection: connection)
-            })
-        }
-    }
-
-    /// Sends the final response bytes with `.finalMessage` (TCP FIN instead of RST) and drains until the client closes.
-    /// Calling `connection.cancel()` immediately in `Network.framework` triggers a TCP RST that causes WKWebView
-    /// to randomly drop in-flight images and render blue `?` icons.
-    private func sendFinalAndDrain(connection: NWConnection, data: Data) {
-        connection.send(
-            content: data,
-            contentContext: .finalMessage,
-            isComplete: true,
-            completion: .contentProcessed { [weak self] error in
-                if error != nil {
-                    connection.cancel()
-                    return
-                }
-                self?.drainAndClose(connection: connection)
-            }
-        )
-    }
-
-    private func finishGracefully(connection: NWConnection) {
-        connection.send(
+        // Only send TCP FIN when client explicitly asked for Connection: close
+        session.connection.send(
             content: nil,
             contentContext: .finalMessage,
             isComplete: true,
-            completion: .contentProcessed { [weak self] error in
-                if error != nil {
-                    connection.cancel()
-                    return
+            completion: .contentProcessed { _ in
+                session.resetIdleTimer(timeout: 1.5)
+                session.connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { _, _, isComplete, error in
+                    if isComplete || error != nil {
+                        session.closeImmediately()
+                    }
                 }
-                self?.drainAndClose(connection: connection)
             }
         )
     }
 
-    private func drainAndClose(connection: NWConnection) {
-        // Wait for peer EOF or clean up after 2 seconds so sockets never leak
-        connectionQueue.asyncAfter(deadline: .now() + 2.0) {
-            connection.cancel()
-        }
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { _, _, isComplete, error in
-            if isComplete || error != nil {
-                connection.cancel()
-            }
-        }
-    }
-
-    private func sendError(connection: NWConnection, status: String, message: String) {
+    private func sendError(session: ConnectionSession, status: String, message: String, keepAlive: Bool) {
         sendSmallResponse(
-            connection: connection,
+            session: session,
             status: status,
             contentType: "text/plain; charset=utf-8",
             body: Data(message.utf8),
             cacheControl: "no-store",
-            headOnly: false
+            headOnly: false,
+            keepAlive: keepAlive
         )
     }
 
     private func sendSmallResponse(
-        connection: NWConnection,
+        session: ConnectionSession,
         status: String,
         contentType: String,
         body: Data,
         cacheControl: String,
-        headOnly: Bool
+        headOnly: Bool,
+        keepAlive: Bool
     ) {
         var header = "HTTP/1.1 \(status)\r\n"
         header += "Content-Type: \(contentType)\r\n"
         header += "Content-Length: \(body.count)\r\n"
         header += "Cache-Control: \(cacheControl)\r\n"
         header += "Access-Control-Allow-Origin: *\r\n"
-        header += "Connection: close\r\n\r\n"
+        header += connectionHeaderLines(keepAlive: keepAlive)
+        header += "\r\n"
 
-        var payload = Data(header.utf8)
+        var payload = Data(capacity: header.utf8.count + (headOnly ? 0 : body.count))
+        payload.append(contentsOf: header.utf8)
         if !headOnly {
             payload.append(body)
         }
 
-        sendFinalAndDrain(connection: connection, data: payload)
+        sendPayload(payload, session: session, keepAlive: keepAlive)
     }
 
     private func mimeType(for ext: String) -> String {
