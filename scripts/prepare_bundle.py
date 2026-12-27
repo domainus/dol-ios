@@ -161,7 +161,23 @@ def prepare_bundle(
         output_dir.mkdir(parents=True, exist_ok=True)
 
         # Copy entry HTML as index.html
-        shutil.copy2(entry_html, output_dir / "index.html")
+        dest_html = output_dir / "index.html"
+        shutil.copy2(entry_html, dest_html)
+
+        # DoLModLoaderBuild injects a Chinese SugarCube l10n override (`<script id="i10n-sc2patch">`)
+        # even on English builds, turning the Saves/Settings dialogs Chinese. Neutralize it on
+        # non-Lyra tracks so SugarCube's built-in English l10nStrings remain intact.
+        if variant.lower() != "lyra":
+            html_text = dest_html.read_text(encoding="utf-8", errors="surrogateescape")
+            patched_html, count = re.subn(
+                r'<script\s+id=["\']i10n-sc2patch["\'][^>]*>[\s\S]*?</script>',
+                '<script id="i10n-sc2patch" type="text/javascript">window.initI10n = function() {};</script>',
+                html_text,
+                count=1,
+            )
+            if count > 0:
+                dest_html.write_text(patched_html, encoding="utf-8", errors="surrogateescape")
+                print("Restored English SugarCube l10nStrings (neutralized i10n-sc2patch)", file=sys.stderr)
 
         # Copy all sibling assets except redundant HTML files (e.g. polyfill duplicates)
         for item in game_root.iterdir():

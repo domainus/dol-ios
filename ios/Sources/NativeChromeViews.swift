@@ -81,12 +81,19 @@ struct NativeIPadSidebarView: View {
 
             ScrollView {
                 VStack(spacing: 12) {
-                    // Character Portrait + Time / Weather / Money card
+                    // Character Portrait + Weather Skybox + Time / Weather / Money card
                     VStack(spacing: 10) {
-                        HStack(alignment: .center, spacing: 12) {
+                        HStack(alignment: .center, spacing: 0) {
+                            if let sky = hud.weatherImage {
+                                Image(uiImage: sky)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 52, height: 152)
+                                    .clipped()
+                            }
                             ZStack {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.primary.opacity(0.06))
+                                Color.black.opacity(0.28)
                                 if let img = hud.portraitImage {
                                     Image(uiImage: img)
                                         .interpolation(.none)
@@ -99,35 +106,42 @@ struct NativeIPadSidebarView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            .frame(width: 82, height: 106)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .frame(maxWidth: .infinity, minHeight: 152, maxHeight: 152)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
 
-                            VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 5) {
                                     Image(systemName: hud.weatherSymbol)
                                         .foregroundStyle(.tint)
                                     Text(hud.timeText.isEmpty ? "—" : hud.timeText)
-                                        .font(.headline.monospacedDigit())
+                                        .font(.subheadline.weight(.semibold).monospacedDigit())
                                 }
                                 if !hud.dateText.isEmpty {
                                     Text(hud.dateText)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-                                if !hud.weather.isEmpty {
-                                    Text(hud.weather.capitalized)
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
-                                Text(hud.formattedMoney)
-                                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color.green.opacity(0.16), in: Capsule())
-                                    .foregroundStyle(.green)
+                                if !hud.weatherSummary.isEmpty {
+                                    Text(hud.weatherSummary)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
                             }
-                            Spacer(minLength: 0)
+                            Spacer(minLength: 4)
+                            Text(hud.formattedMoney)
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.green.opacity(0.16), in: Capsule())
+                                .foregroundStyle(.green)
                         }
                     }
                     .padding(12)
@@ -282,6 +296,12 @@ struct NativeIPhoneTopBar: View {
                         Text(hud.timeText.isEmpty ? hud.location : hud.timeText)
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .lineLimit(1)
+                        if !hud.temperatureText.isEmpty {
+                            Text(hud.temperatureText)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                         if !hud.location.isEmpty && !hud.timeText.isEmpty {
                             Text("•")
                                 .font(.caption2)
@@ -340,15 +360,37 @@ struct NativeIPhoneTopBar: View {
 
             if isExpanded {
                 VStack(spacing: 10) {
-                    HStack(alignment: .top, spacing: 12) {
-                        if let img = hud.portraitImage {
-                            Image(uiImage: img)
-                                .interpolation(.none)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 72, height: 96)
-                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    HStack(alignment: .center, spacing: 12) {
+                        HStack(spacing: 0) {
+                            if let sky = hud.weatherImage {
+                                Image(uiImage: sky)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 36, height: 132)
+                                    .clipped()
+                            }
+                            ZStack {
+                                Color.black.opacity(0.28)
+                                if let img = hud.portraitImage {
+                                    Image(uiImage: img)
+                                        .interpolation(.none)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .padding(2)
+                                } else {
+                                    Image(systemName: "person.crop.square")
+                                        .font(.title3)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(width: 108, height: 132)
                         }
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
 
                         VStack(spacing: 7) {
                             ForEach(hud.stats) { stat in
@@ -356,17 +398,17 @@ struct NativeIPhoneTopBar: View {
                             }
                         }
                     }
-                    if !hud.dateText.isEmpty {
-                        HStack {
+                    HStack {
+                        if !hud.dateText.isEmpty {
                             Text(hud.dateText)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            Spacer()
-                            if !hud.weather.isEmpty {
-                                Text(hud.weather.capitalized)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                        }
+                        Spacer()
+                        if !hud.weatherSummary.isEmpty {
+                            Label(hud.weatherSummary, systemImage: hud.weatherSymbol)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }

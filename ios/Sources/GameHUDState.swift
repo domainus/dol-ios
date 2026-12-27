@@ -47,12 +47,15 @@ struct RawHUDPayload: Codable {
     let timeText: String
     let dateText: String
     let weather: String
+    let temperatureText: String?
+    let dayState: String?
     let moonState: String
     let moneyPence: Int
     let hasActiveOverlay: Bool
     let stats: [HUDStatItem]
     let buttons: [MirroredDOMButton]
     let portraitDataURL: String?
+    let weatherDataURL: String?
 }
 
 @MainActor
@@ -63,6 +66,8 @@ final class GameHUDState: ObservableObject {
     @Published private(set) var timeText: String = ""
     @Published private(set) var dateText: String = ""
     @Published private(set) var weather: String = ""
+    @Published private(set) var temperatureText: String = ""
+    @Published private(set) var dayState: String = ""
     @Published private(set) var moonState: String = ""
     @Published private(set) var moneyPence: Int = 0
     @Published private(set) var hasActiveOverlay: Bool = false
@@ -70,8 +75,10 @@ final class GameHUDState: ObservableObject {
     @Published private(set) var coreButtons: [MirroredDOMButton] = []
     @Published private(set) var modButtons: [MirroredDOMButton] = []
     @Published private(set) var portraitImage: UIImage?
+    @Published private(set) var weatherImage: UIImage?
 
     private var lastPortraitHash: Int = 0
+    private var lastWeatherHash: Int = 0
 
     var formattedMoney: String {
         let pounds = Double(moneyPence) / 100.0
@@ -81,12 +88,19 @@ final class GameHUDState: ObservableObject {
     var weatherSymbol: String {
         let w = weather.lowercased()
         let m = moonState.lowercased()
+        let isNight = dayState.lowercased() == "night"
         if m.contains("blood") { return "moon.circle.fill" }
-        if w.contains("rain") || w.contains("drizzle") { return "cloud.rain.fill" }
+        if w.contains("thunder") || w.contains("storm") { return "cloud.bolt.rain.fill" }
         if w.contains("snow") || w.contains("blizzard") { return "cloud.snow.fill" }
-        if w.contains("overcast") || w.contains("cloud") { return "cloud.fill" }
-        if w.contains("clear") || w.contains("sun") { return "sun.max.fill" }
-        return "sparkles"
+        if w.contains("rain") || w.contains("drizzle") || w.contains("precipitation") { return "cloud.rain.fill" }
+        if w.contains("overcast") || w.contains("heavy cloud") { return "cloud.fill" }
+        if w.contains("cloud") { return isNight ? "cloud.moon.fill" : "cloud.sun.fill" }
+        if w.contains("clear") || w.contains("sun") { return isNight ? "moon.stars.fill" : "sun.max.fill" }
+        return isNight ? "moon.stars.fill" : "sun.max.fill"
+    }
+
+    var weatherSummary: String {
+        [weather, temperatureText].filter { !$0.isEmpty }.joined(separator: " • ")
     }
 
     func update(from jsonData: Data) {
@@ -99,6 +113,8 @@ final class GameHUDState: ObservableObject {
         timeText = payload.timeText
         dateText = payload.dateText
         weather = payload.weather
+        temperatureText = payload.temperatureText ?? ""
+        dayState = payload.dayState ?? ""
         moonState = payload.moonState
         moneyPence = payload.moneyPence
         hasActiveOverlay = payload.hasActiveOverlay
@@ -110,15 +126,27 @@ final class GameHUDState: ObservableObject {
             let h = dataURL.hashValue
             if h != lastPortraitHash {
                 lastPortraitHash = h
-                if let comma = dataURL.firstIndex(of: ",") {
-                    let b64 = String(dataURL[dataURL.index(after: comma)...])
-                    if let imgData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
-                       let uiImg = UIImage(data: imgData) {
-                        portraitImage = uiImg
-                    }
+                if let img = decodeDataURL(dataURL) {
+                    portraitImage = img
                 }
             }
         }
+        if let wURL = payload.weatherDataURL, !wURL.isEmpty {
+            let h = wURL.hashValue
+            if h != lastWeatherHash {
+                lastWeatherHash = h
+                if let img = decodeDataURL(wURL) {
+                    weatherImage = img
+                }
+            }
+        }
+    }
+
+    private func decodeDataURL(_ dataURL: String) -> UIImage? {
+        guard let comma = dataURL.firstIndex(of: ",") else { return nil }
+        let b64 = String(dataURL[dataURL.index(after: comma)...])
+        guard let imgData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else { return nil }
+        return UIImage(data: imgData)
     }
 
     func button(matchingKey key: String) -> MirroredDOMButton? {
@@ -128,10 +156,15 @@ final class GameHUDState: ObservableObject {
     func reset() {
         isInGame = false
         hasActiveOverlay = false
+        weather = ""
+        temperatureText = ""
+        dayState = ""
         stats = []
         coreButtons = []
         modButtons = []
         portraitImage = nil
+        weatherImage = nil
         lastPortraitHash = 0
+        lastWeatherHash = 0
     }
 }

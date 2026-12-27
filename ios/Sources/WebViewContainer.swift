@@ -1374,21 +1374,170 @@ struct WebViewContainer: UIViewRepresentable {
 
       var lastPortraitAt = 0;
       var lastPortraitData = null;
+      var lastWeatherAt = 0;
+      var lastWeatherData = null;
+      var blankPortraitRetries = 0;
+
+      function canvasHasVisiblePixels(canvas) {
+        try {
+          var w = canvas.width, h = canvas.height;
+          if (!w || !h) return false;
+          var ctx = canvas.getContext('2d');
+          if (!ctx) return true;
+          var data = ctx.getImageData(0, 0, w, h).data;
+          // Stride sample across the canvas to verify sprites finished drawing
+          var step = Math.max(4, Math.floor(data.length / 1600) * 4);
+          for (var i = 3; i < data.length; i += step) {
+            if (data[i] > 10) return true;
+          }
+          return false;
+        } catch (_) {
+          return true;
+        }
+      }
 
       function capturePortraitDataURL(force) {
         var now = Date.now();
-        if (!force && lastPortraitData && (now - lastPortraitAt) < 1200) {
+        if (!force && lastPortraitData && (now - lastPortraitAt) < 1000) {
           return lastPortraitData;
         }
         try {
-          var canvas = document.querySelector('#sidebar-img-container canvas, #story-caption canvas, #img canvas');
-          if (canvas && canvas.width > 0 && canvas.height > 0 && typeof canvas.toDataURL === 'function') {
-            lastPortraitData = canvas.toDataURL('image/png');
-            lastPortraitAt = now;
+          var imgContainer = document.getElementById('img') || document.getElementById('sidebar-img-container');
+          if (!imgContainer) return lastPortraitData;
+          // Prefer main character canvases inside #img (NOT the narrow weather skybox!)
+          var canvases = Array.prototype.slice.call(imgContainer.querySelectorAll('canvas.mainCanvas'));
+          if (canvases.length === 0) {
+            canvases = Array.prototype.slice.call(imgContainer.querySelectorAll('canvas')).filter(function(c) {
+              return c.width >= 100 && c.height >= 100;
+            });
+          }
+          if (canvases.length === 0) {
+            // Fallback for classic (non-canvas) image mode: composite <img> layers inside #img
+            var imgs = Array.prototype.slice.call(imgContainer.querySelectorAll('img')).filter(function(im) {
+              return im.complete && im.naturalWidth >= 100 && im.naturalHeight >= 100;
+            });
+            if (imgs.length > 0) {
+              var outImgC = document.createElement('canvas');
+              outImgC.width = imgs[0].naturalWidth;
+              outImgC.height = imgs[0].naturalHeight;
+              var ictx = outImgC.getContext('2d');
+              for (var k = 0; k < imgs.length; k++) {
+                try { ictx.drawImage(imgs[k], 0, 0); } catch (_) {}
+              }
+              lastPortraitData = outImgC.toDataURL('image/png');
+              lastPortraitAt = now;
+              blankPortraitRetries = 0;
+              return lastPortraitData;
+            }
             return lastPortraitData;
+          }
+
+          // Composite all visible canvases inside #img (e.g. lighting + main character layers)
+          var maxW = 0, maxH = 0;
+          for (var i = 0; i < canvases.length; i++) {
+            if (canvases[i].width > maxW) maxW = canvases[i].width;
+            if (canvases[i].height > maxH) maxH = canvases[i].height;
+          }
+          if (maxW > 0 && maxH > 0) {
+            var comp = document.createElement('canvas');
+            comp.width = maxW;
+            comp.height = maxH;
+            var ctx = comp.getContext('2d');
+            for (var j = 0; j < canvases.length; j++) {
+              if (canvases[j].width > 0 && canvases[j].height > 0) {
+                try { ctx.drawImage(canvases[j], 0, 0, maxW, maxH); } catch (_) {}
+              }
+            }
+            if (canvasHasVisiblePixels(comp)) {
+              lastPortraitData = comp.toDataURL('image/png');
+              lastPortraitAt = now;
+              blankPortraitRetries = 0;
+              return lastPortraitData;
+            } else if (blankPortraitRetries < 4) {
+              // Sprites are still loading asynchronously; retry shortly
+              blankPortraitRetries += 1;
+              window.__dolScheduleHUD && window.__dolScheduleHUD(400 * blankPortraitRetries, true);
+            }
           }
         } catch (_) {}
         return lastPortraitData;
+      }
+
+      function captureWeatherDataURL(force) {
+        var now = Date.now();
+        if (!force && lastWeatherData && (now - lastWeatherAt) < 2000) {
+          return lastWeatherData;
+        }
+        try {
+          var skyCanvas = null;
+          var cap = document.getElementById('story-caption');
+          if (cap) {
+            var allCanvases = cap.querySelectorAll('canvas');
+            for (var i = 0; i < allCanvases.length; i++) {
+              var c = allCanvases[i];
+              if (!c.closest('#sidebar-img-container') && !c.closest('#img') && c.width > 0 && c.height > 0) {
+                skyCanvas = c;
+                break;
+              }
+            }
+          }
+          if (skyCanvas && typeof skyCanvas.toDataURL === 'function' && canvasHasVisiblePixels(skyCanvas)) {
+            lastWeatherData = skyCanvas.toDataURL('image/png');
+            lastWeatherAt = now;
+            return lastWeatherData;
+          }
+        } catch (_) {}
+        return lastWeatherData;
+      }
+
+      function readLiveWeather(V) {
+        var weatherLabel = '';
+        var tempText = '';
+        var dayState = '';
+        try {
+          if (window.Time && window.Time.dayState) {
+            dayState = String(window.Time.dayState);
+          }
+        } catch (_) {}
+        try {
+          if (window.Weather) {
+            var rawName = window.Weather.name ? String(window.Weather.name) : '';
+            var precip = window.Weather.precipitation ? String(window.Weather.precipitation) : '';
+            var isSnow = !!window.Weather.isSnow;
+            var map = {
+              'clear': 'Clear',
+              'lightClouds': 'Partly Cloudy',
+              'heavyClouds': 'Cloudy',
+              'overcast': 'Overcast',
+              'lightPrecipitation': isSnow ? 'Light Snow' : 'Light Rain',
+              'heavyPrecipitation': isSnow ? 'Heavy Snow' : 'Heavy Rain',
+              'thunderStorm': 'Thunderstorm',
+              'blizzard': 'Blizzard'
+            };
+            if (map[rawName]) {
+              weatherLabel = map[rawName];
+            } else if (rawName) {
+              weatherLabel = rawName.replace(/([a-z])([A-Z])/g, '$1 $2');
+              weatherLabel = weatherLabel.charAt(0).toUpperCase() + weatherLabel.slice(1);
+            } else if (precip && precip !== 'none') {
+              weatherLabel = precip.charAt(0).toUpperCase() + precip.slice(1);
+            }
+            if (typeof window.Weather.temperature === 'number' && isFinite(window.Weather.temperature)) {
+              var tC = window.Weather.temperature;
+              var useF = !!(V && V.options && V.options.fahrenheit);
+              if (useF) {
+                tempText = Math.round(tC * 9 / 5 + 32) + '°F';
+              } else {
+                tempText = Math.round(tC) + '°C';
+              }
+            }
+          }
+        } catch (_) {}
+        if (!weatherLabel && V && V.weather) {
+          var vw = String(V.weather);
+          weatherLabel = vw.charAt(0).toUpperCase() + vw.slice(1);
+        }
+        return { label: weatherLabel, temp: tempText, dayState: dayState };
       }
 
       function emitHUDNow(forcePortrait) {
@@ -1443,19 +1592,23 @@ struct WebViewContainer: UIViewRepresentable {
           var containerVisible = !ovContainer || (!ovContainer.classList.contains('hidden') && ovContainer.style.display !== 'none');
           var hasOverlay = !!(containerVisible && ov && !ov.classList.contains('hidden') && ov.style.display !== 'none' && ov.innerHTML.trim().length > 0);
 
+          var wInfo = readLiveWeather(V);
           var payload = {
             isInGame: isInGame,
             passageTitle: passage,
             location: (V && V.location) ? String(V.location).replace(/_/g, ' ') : passage,
             timeText: timeText,
             dateText: dateText,
-            weather: (V && V.weather) ? String(V.weather) : '',
+            weather: wInfo.label,
+            temperatureText: wInfo.temp,
+            dayState: wInfo.dayState,
             moonState: (V && V.moonstate) ? String(V.moonstate) : '',
             moneyPence: (V && typeof V.money === 'number' && isFinite(V.money)) ? Math.round(V.money) : 0,
             hasActiveOverlay: hasOverlay,
             stats: stats,
             buttons: isInGame ? collectMirroredButtons() : [],
-            portraitDataURL: isInGame ? capturePortraitDataURL(!!forcePortrait) : null
+            portraitDataURL: isInGame ? capturePortraitDataURL(!!forcePortrait) : null,
+            weatherDataURL: isInGame ? captureWeatherDataURL(!!forcePortrait) : null
           };
 
           window.webkit.messageHandlers.dolHUD.postMessage(JSON.stringify(payload));
@@ -1542,7 +1695,9 @@ struct WebViewContainer: UIViewRepresentable {
           }
           if (window.jQuery && window.jQuery(document)) {
             window.jQuery(document).on(':passageend :passagedisplay', function() {
-              window.__dolScheduleHUD(200, true);
+              blankPortraitRetries = 0;
+              window.__dolScheduleHUD(220, true);
+              setTimeout(function() { window.__dolScheduleHUD(50, true); }, 750);
               setTimeout(function() {
                 if (window.Errors && Array.isArray(window.Errors.log) && window.Errors.log.length > 0 && !window.__dolReportedErrCount) {
                   window.__dolReportedErrCount = window.Errors.log.length;
