@@ -18,6 +18,15 @@
       "category": "games",
       "versions": [
         {
+          "version": "0.5.12.13.11",
+          "buildVersion": "202612271823",
+          "date": "2026-12-27T18:29:27Z",
+          "localizedDescription": "Automated iOS IPA build synced from [Lyoko-Jeremie/DoLModLoaderBuild@v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild/releases/tag/v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3).\n\n- **Track:** `modloader`\n- **Bundle ID:** `com.domainus.dol`\n- **Version:** `0.5.12.13.11` (build `202612271823`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> Degrees of Lewdity -> mods/` or import from the in-app manager button.",
+          "downloadURL": "https://github.com/domainus/dol-ios/releases/download/modloader-0.5.12.13-ml2.101.1-210d837-r11/DoL-modloader-0.5.12.13.11.ipa",
+          "size": 34839527,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.5.12.13.10",
           "buildVersion": "202612271618",
           "date": "2026-12-27T16:21:41Z",
@@ -112,11 +121,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.5.12.13.10",
-      "versionDate": "2026-12-27T16:21:41Z",
-      "versionDescription": "Automated iOS IPA build synced from [Lyoko-Jeremie/DoLModLoaderBuild@v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild/releases/tag/v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3).\n\n- **Track:** `modloader`\n- **Bundle ID:** `com.domainus.dol`\n- **Version:** `0.5.12.13.10` (build `202612271618`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> Degrees of Lewdity -> mods/` or import from the in-app manager button.",
-      "downloadURL": "https://github.com/domainus/dol-ios/releases/download/modloader-0.5.12.13-ml2.101.1-210d837-r10/DoL-modloader-0.5.12.13.10.ipa",
-      "size": 34868469
+      "version": "0.5.12.13.11",
+      "versionDate": "2026-12-27T18:29:27Z",
+      "versionDescription": "Automated iOS IPA build synced from [Lyoko-Jeremie/DoLModLoaderBuild@v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild/releases/tag/v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3).\n\n- **Track:** `modloader`\n- **Bundle ID:** `com.domainus.dol`\n- **Version:** `0.5.12.13.11` (build `202612271823`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> Degrees of Lewdity -> mods/` or import from the in-app manager button.",
+      "downloadURL": "https://github.com/domainus/dol-ios/releases/download/modloader-0.5.12.13-ml2.101.1-210d837-r11/DoL-modloader-0.5.12.13.11.ipa",
+      "size": 34839527
     },
     {
       "name": "DoL Lyra (CN Pack)",
@@ -128,6 +137,15 @@
       "tintColor": "#4AA8F0",
       "category": "games",
       "versions": [
+        {
+          "version": "0.5.11.9.11",
+          "buildVersion": "202612271823",
+          "date": "2026-12-27T18:34:12Z",
+          "localizedDescription": "Automated iOS IPA build synced from [DoL-Lyra/Lyra@v0.5.11.9-1.0.0a-0815](https://github.com/DoL-Lyra/Lyra/releases/tag/v0.5.11.9-1.0.0a-0815).\n\n- **Track:** `lyra`\n- **Bundle ID:** `com.domainus.dol.lyra`\n- **Version:** `0.5.11.9.11` (build `202612271823`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> DoL Lyra -> mods/` or import from the in-app manager button.",
+          "downloadURL": "https://github.com/domainus/dol-ios/releases/download/lyra-v0.5.11.9-1.0.0a-0815-r11/DoL-lyra-0.5.11.9.11.ipa",
+          "size": 47693590,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.5.11.9.10",
           "buildVersion": "202612271618",
@@ -223,11 +241,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.5.11.9.10",
-      "versionDate": "2026-12-27T16:24:01Z",
-      "versionDescription": "Automated iOS IPA build synced from [DoL-Lyra/Lyra@v0.5.11.9-1.0.0a-0815](https://github.com/DoL-Lyra/Lyra/releases/tag/v0.5.11.9-1.0.0a-0815).\n\n- **Track:** `lyra`\n- **Bundle ID:** `com.domainus.dol.lyra`\n- **Version:** `0.5.11.9.10` (build `202612271618`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> DoL Lyra -> mods/` or import from the in-app manager button.",
-      "downloadURL": "https://github.com/domainus/dol-ios/releases/download/lyra-v0.5.11.9-1.0.0a-0815-r10/DoL-lyra-0.5.11.9.10.ipa",
-      "size": 47722532
+      "version": "0.5.11.9.11",
+      "versionDate": "2026-12-27T18:34:12Z",
+      "versionDescription": "Automated iOS IPA build synced from [DoL-Lyra/Lyra@v0.5.11.9-1.0.0a-0815](https://github.com/DoL-Lyra/Lyra/releases/tag/v0.5.11.9-1.0.0a-0815).\n\n- **Track:** `lyra`\n- **Bundle ID:** `com.domainus.dol.lyra`\n- **Version:** `0.5.11.9.11` (build `202612271823`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> DoL Lyra -> mods/` or import from the in-app manager button.",
+      "downloadURL": "https://github.com/domainus/dol-ios/releases/download/lyra-v0.5.11.9-1.0.0a-0815-r11/DoL-lyra-0.5.11.9.11.ipa",
+      "size": 47693590
     }
   ],
   "news": []
