@@ -871,6 +871,10 @@ struct WebViewContainer: UIViewRepresentable {
           '}',
           'input, select, textarea { font-size: max(16px, 1em) !important; }',
           'html.dol-ios-start-bar-active #story { padding-bottom: 120px !important; }',
+          /* The collapsed sidebar otherwise covers the left edge of full-width menus. */
+          'html.dol-ios-start-bar-active.dol-ios-menu-open #ui-bar.stowed {',
+          '  visibility: hidden !important;',
+          '}',
           'html.dol-ios-start-bar-active .customOverlay:not(.hidden, [hidden]), html.dol-ios-start-bar-active #customOverlay:not(.hidden, [hidden]) {',
           '  top: 10px !important;',
           '  bottom: 80px !important;',
@@ -2363,6 +2367,7 @@ struct WebViewContainer: UIViewRepresentable {
           }
 
           var hasOverlay = isCustomOverlayOpen() || isDialogOpen();
+          document.documentElement.classList.toggle('dol-ios-menu-open', hasOverlay);
 
           var wInfo = readLiveWeather(V);
           var bodyTemp = readBodyTemperature(V);
