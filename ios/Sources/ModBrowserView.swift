@@ -163,7 +163,7 @@ struct ModBrowserView: View {
             await catalog.fetchCatalog()
         }
         .task {
-            await catalog.fetchCatalog()
+            await catalog.fetchCatalogIfNeeded()
         }
         .sheet(isPresented: $showingURLSheet) {
             InstallFromURLSheet(catalog: catalog, modStore: modStore)

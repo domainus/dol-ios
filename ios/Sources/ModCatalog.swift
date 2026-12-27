@@ -94,6 +94,7 @@ final class ModCatalogService: ObservableObject {
     @Published private(set) var latestTagsByRepo: [String: String] = [:]
     @Published var catalogError: String?
     private var detailsCache: [String: ModRichDetails] = [:]
+    private var hasFetchedRemote = false
     @Published var customCatalogURL: String {
         didSet {
             UserDefaults.standard.set(customCatalogURL, forKey: Self.customCatalogKey)
@@ -102,6 +103,11 @@ final class ModCatalogService: ObservableObject {
 
     init() {
         self.customCatalogURL = UserDefaults.standard.string(forKey: Self.customCatalogKey) ?? ""
+    }
+
+    func fetchCatalogIfNeeded() async {
+        guard !hasFetchedRemote, !isLoadingCatalog else { return }
+        await fetchCatalog()
     }
 
     func fetchCatalog() async {
@@ -130,6 +136,7 @@ final class ModCatalogService: ObservableObject {
             let decoded = try JSONDecoder().decode(CatalogDocument.self, from: data)
             if !decoded.mods.isEmpty {
                 items = decoded.mods
+                hasFetchedRemote = true
             }
         } catch {
             // Keep bundled fallback catalog usable offline

@@ -16,6 +16,7 @@ struct ControlSheetView: View {
     let onPullCloudSync: () async -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Namespace private var tabBarNamespace
     @State private var selectedTab = 0
     @State private var showingModImporter = false
     @State private var importError: String?
@@ -38,15 +39,9 @@ struct ControlSheetView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Section", selection: $selectedTab) {
-                    Text("Mods").tag(0)
-                    Text("Browse").tag(1)
-                    Text("Saves").tag(2)
-                    Text("Display").tag(3)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 10)
+                sectionTabBar
+                    .padding(.horizontal)
+                    .padding(.vertical, 10)
 
                 Group {
                     switch selectedTab {
@@ -124,6 +119,44 @@ struct ControlSheetView: View {
         .onAppear {
             modStore.refresh()
         }
+    }
+
+    private var sectionTabBar: some View {
+        let tabs: [(Int, String)] = [
+            (0, "Mods"),
+            (1, "Browse"),
+            (2, "Saves"),
+            (3, "Display"),
+        ]
+        return HStack(spacing: 2) {
+            ForEach(tabs, id: \.0) { index, title in
+                let isSelected = selectedTab == index
+                Button {
+                    guard selectedTab != index else { return }
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        selectedTab = index
+                    }
+                } label: {
+                    Text(title)
+                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color(.systemBackground))
+                                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "activeSectionTab", in: tabBarNamespace)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     // MARK: - Mods Tab (Profiles, Updates, Disk Overlay, Manual Import)
@@ -769,9 +802,11 @@ struct ControlSheetView: View {
     }
 
     private func loadSaveSlots() async {
-        isLoadingSlots = true
-        saveSlots = await webBridge.inspectSaveSlots()
-        isLoadingSlots = false
+        let showSpinner = saveSlots.isEmpty
+        if showSpinner { isLoadingSlots = true }
+        let slots = await webBridge.inspectSaveSlots()
+        saveSlots = slots
+        if showSpinner { isLoadingSlots = false }
     }
 
     // MARK: - Display, Controls, Overlay & Logs Tab
