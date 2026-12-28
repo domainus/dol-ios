@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 
 struct CloudSyncEnvelope: Codable {
     let schemaVersion: Int
@@ -79,7 +83,11 @@ final class CloudSyncManager: ObservableObject {
             defaults.set(fresh, forKey: Keys.deviceId)
             self.deviceId = fresh
         }
+        #if os(macOS)
+        self.deviceName = Host.current().localizedName ?? "Mac"
+        #else
         self.deviceName = UIDevice.current.name
+        #endif
         self.bundleId = Bundle.main.bundleIdentifier ?? "com.domainus.dol"
         self.autoSyncEnabled = defaults.object(forKey: Keys.autoSync) as? Bool ?? true
         self.syncModsEnabled = defaults.object(forKey: Keys.syncMods) as? Bool ?? true
@@ -128,26 +136,31 @@ final class CloudSyncManager: ObservableObject {
         }
     }
 
+    private func makeBookmark(for url: URL) throws -> Data {
+        #if os(macOS) || targetEnvironment(macCatalyst)
+        return try url.bookmarkData(options: .withSecurityScope)
+        #else
+        if let minimal = try? url.bookmarkData(options: .minimalBookmark) { return minimal }
+        return try url.bookmarkData(options: [])
+        #endif
+    }
+
+    #if os(macOS) || targetEnvironment(macCatalyst)
+    private let bookmarkResolution: URL.BookmarkResolutionOptions = .withSecurityScope
+    #else
+    private let bookmarkResolution: URL.BookmarkResolutionOptions = []
+    #endif
+
     func setSyncTarget(url: URL, mode: CloudSyncTargetMode) -> Result<Void, Error> {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
         do {
-            let bookmark: Data
-            if let minimal = try? url.bookmarkData(
-                options: .minimalBookmark,
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            ) {
-                bookmark = minimal
-            } else {
-                bookmark = try url.bookmarkData(
-                    options: [],
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                )
-            }
+            let bookmark = try makeBookmark(for: url)
+            UserDefaults.standard.removeObject(forKey: Keys.lastLocalPush)
+            pendingRemoteUpdate = nil
+            remoteSummary = nil
             UserDefaults.standard.set(bookmark, forKey: Keys.bookmark)
             UserDefaults.standard.set(url.lastPathComponent, forKey: Keys.folderName)
             UserDefaults.standard.set(mode.rawValue, forKey: Keys.targetMode)
@@ -156,7 +169,9 @@ final class CloudSyncManager: ObservableObject {
             isConfigured = true
             let kindLabel = mode == .file ? "iCloud sync file" : "iCloud Drive folder"
             lastStatusMessage = "Linked to \(kindLabel) “\(url.lastPathComponent)”"
+            #if !os(macOS)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
             return .success(())
         } catch {
             lastStatusMessage = "Could not link target: \(error.localizedDescription)"
@@ -185,13 +200,13 @@ final class CloudSyncManager: ObservableObject {
             var isStale = false
             if let url = try? URL(
                 resolvingBookmarkData: data,
-                options: [],
+                options: bookmarkResolution,
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             ) {
                 let accessed = url.startAccessingSecurityScopedResource()
                 if isStale, accessed,
-                   let refreshed = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                   let refreshed = try? makeBookmark(for: url) {
                     UserDefaults.standard.set(refreshed, forKey: Keys.bookmark)
                 }
                 return (url, targetMode, accessed)
@@ -458,22 +473,24 @@ final class CloudSyncManager: ObservableObject {
             }
         }.value
 
-        if case .success(let env) = readResult {
-            UserDefaults.standard.set(env.updatedAt, forKey: Keys.lastLocalPush)
-            lastSyncedAt = Date()
-            pendingRemoteUpdate = nil
-            remoteSummary = CloudRemoteSummary(
-                deviceId: env.deviceId,
-                deviceName: env.deviceName,
-                updatedAt: Date(timeIntervalSince1970: env.updatedAt),
-                sizeBytes: env.payloadJSON.utf8.count
-            )
-            lastStatusMessage = "Restored save from \(env.deviceName)"
-        } else if case .failure(let err) = readResult {
+        if case .failure(let err) = readResult {
             lastStatusMessage = "Restore failed: \(err.localizedDescription)"
         }
-
         return readResult
+    }
+
+    // A failed WebKit import must leave the remote conflict guard in place.
+    func didRestore(_ env: CloudSyncEnvelope) {
+        UserDefaults.standard.set(env.updatedAt, forKey: Keys.lastLocalPush)
+        lastSyncedAt = Date()
+        pendingRemoteUpdate = nil
+        remoteSummary = CloudRemoteSummary(
+            deviceId: env.deviceId,
+            deviceName: env.deviceName,
+            updatedAt: Date(timeIntervalSince1970: env.updatedAt),
+            sizeBytes: env.payloadJSON.utf8.count
+        )
+        lastStatusMessage = "Restored save from \(env.deviceName)"
     }
 
     /// Mirrors local mods, `mod-config.json`, and `mod-profiles.json` bidirectionally with `<SyncFolder>/mods/` (folder mode).

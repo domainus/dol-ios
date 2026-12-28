@@ -351,7 +351,11 @@ struct ContentView: View {
                     Button("Reload Game") { reloadGame() }
                         .keyboardShortcut("r", modifiers: .command)
                     Button("Toggle DoL Manager") { showingControlSheet.toggle() }
+                        #if targetEnvironment(macCatalyst)
+                        .keyboardShortcut("m", modifiers: [.command, .shift])
+                        #else
                         .keyboardShortcut("m", modifiers: .command)
+                        #endif
                     Button("Toggle Sidebar") {
                         if useNativeInGameChrome && isIPadLayout {
                             withAnimation(.easeInOut(duration: 0.22)) {
@@ -363,7 +367,7 @@ struct ContentView: View {
                     }
                     .keyboardShortcut("b", modifiers: .command)
                     Button("Sync to iCloud") {
-                        Task { await pushToCloud(force: true) }
+                        Task { await pushToCloud(force: false) }
                     }
                     .keyboardShortcut("s", modifiers: .command)
                 }
@@ -703,6 +707,7 @@ struct ContentView: View {
         case .success(let envelope):
             do {
                 try await webBridge.importCloudState(payloadJSON: envelope.payloadJSON)
+                cloudSync.didRestore(envelope)
                 modStore.statusBanner = "Restored saves from \(envelope.deviceName)"
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 reloadGame()

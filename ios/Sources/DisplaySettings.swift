@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 
 enum AppleThemeAppearance: String, CaseIterable, Identifiable {
     case dark = "dark"
@@ -49,6 +53,7 @@ enum AppleReadingFont: String, CaseIterable, Identifiable {
     }
 }
 
+#if !os(macOS)
 @MainActor
 final class DisplaySettings: ObservableObject {
     private enum Keys {
@@ -224,3 +229,5 @@ final class DisplaySettings: ObservableObject {
         return 1.0
     }
 }
+
+#endif

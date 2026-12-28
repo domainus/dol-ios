@@ -1,8 +1,13 @@
 import AVFoundation
+import CoreAudio
 import CoreHaptics
 import Foundation
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 
 // MARK: - Immersion Events
 
@@ -14,6 +19,7 @@ enum ImmersionEvent {
     case quickSaved
 }
 
+#if !os(macOS)
 // MARK: - Contextual Core Haptics Engine
 
 @MainActor
@@ -194,6 +200,8 @@ final class ContextualHapticsEngine {
     }
 }
 
+#endif
+
 // MARK: - Procedural Ambient Soundscape Engine (Zero Audio Assets, Mixes with Music)
 
 private final class SoundscapeDSPState: @unchecked Sendable {
@@ -354,9 +362,11 @@ final class AmbientSoundscapeEngine: ObservableObject {
         guard !isEngineRunning else { return }
         do {
             // Respect iPhone silent switch and mix gracefully with user's music/podcasts
+            #if !os(macOS)
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
             try session.setActive(true)
+            #endif
 
             let engine = AVAudioEngine()
             let sampleRate: Double = 44100

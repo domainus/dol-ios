@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import WebKit
 
 @MainActor
@@ -303,7 +307,13 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-struct WebViewContainer: UIViewRepresentable {
+#if os(macOS)
+typealias WebRepresentable = NSViewRepresentable
+#else
+typealias WebRepresentable = UIViewRepresentable
+#endif
+
+struct WebViewContainer: WebRepresentable {
     let url: URL
     let reloadToken: UUID
     let effectiveScale: Double
@@ -344,7 +354,15 @@ struct WebViewContainer: UIViewRepresentable {
         )
     }
 
-    func makeUIView(context: Context) -> WKWebView {
+    #if os(macOS)
+    func makeNSView(context: Context) -> WKWebView { makeWebView(context: context) }
+    func updateNSView(_ view: WKWebView, context: Context) { updateWebView(view, context: context) }
+    #else
+    func makeUIView(context: Context) -> WKWebView { makeWebView(context: context) }
+    func updateUIView(_ view: WKWebView, context: Context) { updateWebView(view, context: context) }
+    #endif
+
+    private func makeWebView(context: Context) -> WKWebView {
         let contentController = WKUserContentController()
         let weakHandler = WeakScriptMessageHandler(delegate: context.coordinator)
         contentController.add(weakHandler, name: "dolSave")
@@ -360,11 +378,16 @@ struct WebViewContainer: UIViewRepresentable {
             forMainFrameOnly: false
         )
         contentController.addUserScript(bridgeScript)
+        #if os(macOS)
+        contentController.addUserScript(Self.desktopStyles)
+        #endif
 
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
         config.websiteDataStore = .default()
+        #if !os(macOS)
         config.allowsInlineMediaPlayback = true
+        #endif
         config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
 
@@ -372,6 +395,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
+        #if !os(macOS)
         webView.isOpaque = false
         let bg = UIColor(appleThemeEnabled ? themeAppearance.backdropColor : AppleThemeAppearance.dark.backdropColor)
         webView.backgroundColor = bg
@@ -380,6 +404,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.scrollView.bounces = true
         webView.scrollView.alwaysBounceVertical = true
         webView.scrollView.alwaysBounceHorizontal = false
+        #endif
 
         #if DEBUG
         if #available(iOS 16.4, *) {
@@ -393,7 +418,7 @@ struct WebViewContainer: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
+    private func updateWebView(_ webView: WKWebView, context: Context) {
         bridge.webView = webView
         let newConfig = Coordinator.AppliedWebConfig(
             effectiveScale: effectiveScale,
@@ -407,6 +432,7 @@ struct WebViewContainer: UIViewRepresentable {
             tapHapticsEnabled: tapHapticsEnabled,
             passageTransitionsEnabled: passageTransitionsEnabled
         )
+        #if !os(macOS)
         let themeChanged = context.coordinator.lastAppliedConfig?.appleThemeEnabled != appleThemeEnabled
             || context.coordinator.lastAppliedConfig?.themeAppearance != themeAppearance
         if themeChanged {
@@ -414,6 +440,7 @@ struct WebViewContainer: UIViewRepresentable {
             webView.backgroundColor = bg
             webView.scrollView.backgroundColor = bg
         }
+        #endif
         context.coordinator.effectiveScale = effectiveScale
         context.coordinator.iPadReadingLayout = iPadReadingLayout
         context.coordinator.twoFingerSidebarGesture = twoFingerSidebarGesture
@@ -542,7 +569,9 @@ struct WebViewContainer: UIViewRepresentable {
             if message.name == "dolHaptic" {
                 if tapHapticsEnabled {
                     Task { @MainActor in
+                        #if !os(macOS)
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        #endif
                     }
                 }
                 return
@@ -598,7 +627,11 @@ struct WebViewContainer: UIViewRepresentable {
                 let host = targetURL.host ?? ""
                 if targetURL.scheme == "http" || targetURL.scheme == "https" {
                     if host != "127.0.0.1" && host != "localhost" && navigationAction.navigationType == .linkActivated {
+                        #if os(macOS)
+                        NSWorkspace.shared.open(targetURL)
+                        #else
                         UIApplication.shared.open(targetURL)
+                        #endif
                         decisionHandler(.cancel)
                         return
                     }
@@ -711,6 +744,7 @@ struct WebViewContainer: UIViewRepresentable {
 
         // MARK: - WKUIDelegate (JS alert / confirm / prompt for SugarCube & ModLoaderGui)
 
+        #if !os(macOS)
         private func topViewController() -> UIViewController? {
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             let keyWindow = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first
@@ -773,6 +807,7 @@ struct WebViewContainer: UIViewRepresentable {
             })
             presenter.present(alert, animated: true)
         }
+        #endif
     }
 
     // Native bridge:
@@ -1125,46 +1160,46 @@ struct WebViewContainer: UIViewRepresentable {
           if (!dbDump || !dbDump.stores) { resolve(true); return; }
           var storeNames = Object.keys(dbDump.stores);
           if (storeNames.length === 0) { resolve(true); return; }
-          var delReq = indexedDB.deleteDatabase(dbName);
-          delReq.onerror = delReq.onblocked = delReq.onsuccess = function() {
-            var openReq = indexedDB.open(dbName, dbDump.version || 1);
-            openReq.onupgradeneeded = function(ev) {
-              var db = ev.target.result;
-              storeNames.forEach(function(sName) {
-                var spec = dbDump.stores[sName];
-                if (!db.objectStoreNames.contains(sName)) {
-                  var opts = {};
-                  if (spec.keyPath !== null && spec.keyPath !== undefined) opts.keyPath = spec.keyPath;
-                  if (spec.autoIncrement) opts.autoIncrement = true;
-                  db.createObjectStore(sName, opts);
-                }
+          // The running game holds open connections. Replace records in place to preserve indexes.
+          var req = indexedDB.open(dbName, dbDump.version || 1);
+          var blocked = false;
+          req.onblocked = function() { blocked = true; resolve(false); };
+          req.onerror = function() { resolve(false); };
+          req.onupgradeneeded = function() {
+            if (blocked) { req.transaction.abort(); return; }
+            storeNames.forEach(function(name) {
+              if (req.result.objectStoreNames.contains(name)) return;
+              var spec = dbDump.stores[name];
+              req.result.createObjectStore(name, {
+                keyPath: spec.keyPath == null ? null : spec.keyPath,
+                autoIncrement: !!spec.autoIncrement
               });
-            };
-            openReq.onerror = function() { resolve(false); };
-            openReq.onsuccess = function() {
-              var db = openReq.result;
-              try {
-                var tx = db.transaction(storeNames, 'readwrite');
-                storeNames.forEach(function(sName) {
-                  var store = tx.objectStore(sName);
-                  var spec = dbDump.stores[sName];
-                  (spec.records || []).forEach(function(rec) {
-                    try {
-                      if (spec.keyPath !== null && spec.keyPath !== undefined) {
-                        store.put(rec.value);
-                      } else {
-                        store.put(rec.value, rec.key);
-                      }
-                    } catch (_) {}
-                  });
+            });
+          };
+          req.onsuccess = function() {
+            var db = req.result;
+            if (blocked) { db.close(); return; }
+            var tx;
+            try {
+              tx = db.transaction(storeNames, 'readwrite');
+              tx.oncomplete = function() { resolve(true); };
+              tx.onabort = function() { resolve(false); };
+              storeNames.forEach(function(name) {
+                var store = tx.objectStore(name);
+                var records = dbDump.stores[name].records;
+                if (!Array.isArray(records)) throw new Error('Missing records');
+                store.clear();
+                records.forEach(function(rec) {
+                  if (store.keyPath == null) store.put(rec.value, rec.key);
+                  else store.put(rec.value);
                 });
-                tx.oncomplete = function() { db.close(); resolve(true); };
-                tx.onerror = function() { db.close(); resolve(false); };
-              } catch (_) {
-                db.close();
-                resolve(false);
-              }
-            };
+              });
+            } catch (_) {
+              if (tx) tx.abort();
+              resolve(false);
+            } finally {
+              db.close();
+            }
           };
         });
       }
@@ -1196,6 +1231,17 @@ struct WebViewContainer: UIViewRepresentable {
 
       window.__dolImportCloudState = async function(payloadJSON) {
         var parsed = JSON.parse(payloadJSON);
+        if (parsed && parsed.indexedDB && typeof indexedDB !== 'undefined') {
+          var dbNames = Object.keys(parsed.indexedDB);
+          for (var j = 0; j < dbNames.length; j++) {
+            var dbName = dbNames[j];
+            if (!isModLoaderDatabase(dbName)) {
+              if (!await restoreDatabase(dbName, parsed.indexedDB[dbName])) {
+                throw new Error('Could not restore ' + dbName + '. Check the game version and reload.');
+              }
+            }
+          }
+        }
         if (parsed && parsed.localStorage) {
           var toRemove = [];
           for (var i = 0; i < localStorage.length; i++) {
@@ -1208,15 +1254,6 @@ struct WebViewContainer: UIViewRepresentable {
               localStorage.setItem(k, parsed.localStorage[k]);
             }
           });
-        }
-        if (parsed && parsed.indexedDB && typeof indexedDB !== 'undefined') {
-          var dbNames = Object.keys(parsed.indexedDB);
-          for (var j = 0; j < dbNames.length; j++) {
-            var dbName = dbNames[j];
-            if (!isModLoaderDatabase(dbName)) {
-              await restoreDatabase(dbName, parsed.indexedDB[dbName]);
-            }
-          }
         }
         return true;
       };

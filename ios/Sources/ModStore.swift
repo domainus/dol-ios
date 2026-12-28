@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 
 struct ModEntry: Identifiable, Codable, Equatable {
     let filename: String
@@ -235,7 +239,9 @@ final class ModStore: ObservableObject {
         }
         persistProfiles()
         statusBanner = "Saved mod profile “\(trimmed)”"
+        #if !os(macOS)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
     }
 
     /// Applies a saved profile's load order and enabled states to installed mods.
@@ -267,7 +273,9 @@ final class ModStore: ObservableObject {
         persistModConfig()
         pendingReload = true
         onConfigChanged?()
+        #if !os(macOS)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
 
         if missing.isEmpty {
             statusBanner = "Switched to profile “\(profile.name)” — tap Reload"
@@ -328,7 +336,9 @@ final class ModStore: ObservableObject {
         persistModConfig()
         pendingReload = true
         onConfigChanged?()
+        #if !os(macOS)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
     }
 
     func moveMods(from offsets: IndexSet, to destination: Int) {
@@ -478,7 +488,9 @@ final class ModStore: ObservableObject {
             }
             pendingReload = true
             statusBanner = "Extracted \(stats.extractedCount) images to Disk Overlay — tap Reload"
+            #if !os(macOS)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
         case .failure(let err):
             statusBanner = "Overlay extract failed: \(err.localizedDescription)"
         }
@@ -563,7 +575,9 @@ final class ModStore: ObservableObject {
             persistModConfig()
             pendingReload = true
             onConfigChanged?()
+            #if !os(macOS)
             UINotificationFeedbackGenerator().notificationOccurred(bootMeta.isValidMod ? .success : .warning)
+            #endif
 
             let finalEntry = mods.first(where: { $0.filename == safeName })!
             if bootMeta.isValidMod {
@@ -623,7 +637,9 @@ final class ModStore: ObservableObject {
             refreshSaves()
             latestExportedSaveURL = destURL
             statusBanner = "Saved to Files: saves/\(finalName)"
+            #if !os(macOS)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
             return destURL
         } catch {
             statusBanner = "Failed to save file: \(error.localizedDescription)"
@@ -643,7 +659,9 @@ final class ModStore: ObservableObject {
             try data.write(to: dest, options: .atomic)
             refreshSlotBackups()
             statusBanner = "Backed up slot: \(name)"
+            #if !os(macOS)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            #endif
             return dest
         } catch {
             statusBanner = "Slot backup failed: \(error.localizedDescription)"
@@ -675,13 +693,14 @@ final class ModStore: ObservableObject {
         refreshSlotBackups()
     }
 
-    func writePreSyncBackup(_ data: Data) {
+    @discardableResult
+    func writePreSyncBackup(_ data: Data) -> Bool {
         ensureDirectories()
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let name = "pre-sync-\(formatter.string(from: Date())).json"
         let dest = backupsDirectoryURL.appendingPathComponent(name)
-        try? data.write(to: dest, options: .atomic)
+        do { try data.write(to: dest, options: .atomic) } catch { return false }
 
         let fm = FileManager.default
         if let files = try? fm.contentsOfDirectory(
@@ -699,6 +718,7 @@ final class ModStore: ObservableObject {
                 }
             }
         }
+        return true
     }
 
     func refreshSaves() {

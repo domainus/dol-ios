@@ -1,6 +1,12 @@
 import Foundation
 import SwiftUI
+#if os(macOS)
+import AppKit
+typealias PortraitImage = NSImage
+#else
 import UIKit
+typealias PortraitImage = UIImage
+#endif
 
 struct HUDStatItem: Identifiable, Codable, Equatable {
     let key: String
@@ -137,9 +143,9 @@ final class GameHUDState: ObservableObject {
     @Published private(set) var stats: [HUDStatItem] = []
     @Published private(set) var coreButtons: [MirroredDOMButton] = []
     @Published private(set) var modButtons: [MirroredDOMButton] = []
-    @Published private(set) var portraitImage: UIImage?
-    @Published private(set) var weatherImage: UIImage?
-    @Published private(set) var bannerImage: UIImage?
+    @Published private(set) var portraitImage: PortraitImage?
+    @Published private(set) var weatherImage: PortraitImage?
+    @Published private(set) var bannerImage: PortraitImage?
     @Published private(set) var wornItems: [WornClothingItem] = []
     @Published private(set) var characterTraits: [String] = []
     @Published private(set) var activeChangeBadges: [String] = []
@@ -402,11 +408,11 @@ final class GameHUDState: ObservableObject {
         }
     }
 
-    nonisolated private static func decodeDataURLOffMain(_ dataURL: String) -> UIImage? {
+    nonisolated private static func decodeDataURLOffMain(_ dataURL: String) -> PortraitImage? {
         guard let comma = dataURL.firstIndex(of: ",") else { return nil }
         let b64 = String(dataURL[dataURL.index(after: comma)...])
         guard let imgData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else { return nil }
-        return UIImage(data: imgData)
+        return PortraitImage(data: imgData)
     }
 
     func button(matchingKey key: String) -> MirroredDOMButton? {

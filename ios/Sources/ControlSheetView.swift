@@ -941,7 +941,7 @@ struct ControlSheetView: View {
                     }
                 }
 
-                Toggle("iPad Comfortable Reading Width", isOn: $displaySettings.iPadReadingLayout)
+                Toggle("Comfortable Reading Width", isOn: $displaySettings.iPadReadingLayout)
                 Toggle("Keep Screen Awake", isOn: $displaySettings.keepScreenAwake)
                 Toggle("Share After Export", isOn: $displaySettings.autoShareExports)
             } header: {
@@ -953,11 +953,15 @@ struct ControlSheetView: View {
                 Toggle("Two-Finger Swipe Toggles Sidebar", isOn: $displaySettings.twoFingerSidebarGesture)
                 Toggle("Number Keys (1–9) Pick Choices", isOn: $displaySettings.numberKeyChoices)
                 LabeledContent("Reload Game", value: "⌘R")
+                #if targetEnvironment(macCatalyst)
+                LabeledContent("Open/Close Manager", value: "⇧⌘M")
+                #else
                 LabeledContent("Open/Close Manager", value: "⌘M")
+                #endif
                 LabeledContent("Toggle Sidebar", value: "⌘B")
                 LabeledContent("Quick iCloud Sync", value: "⌘S")
             } header: {
-                Text("Gestures & iPad Keyboard")
+                Text("Gestures & Keyboard")
             }
 
             Section("Bundled Release") {

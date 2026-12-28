@@ -1,8 +1,35 @@
-# Degrees of Lewdity iOS (`dol-ios`)
+# Degrees of Lewdity for iOS and macOS
 
 Self-contained unsigned iOS `.ipa` builder and auto-synced AltStore / SideStore source for **Degrees of Lewdity** (`sugarcube-2-ModLoader` and `DoL-Lyra`) with a built-in **Mod Browser**, **iCloud Drive Save Sync**, and **responsive iPhone / iPad scaling**.
 
 > No game files or assets are committed to this repository. Game releases are fetched from upstream at build time by GitHub Actions or locally via `scripts/build_ipa.sh`.
+
+## Native macOS app
+
+The `DoLMac` target uses SwiftUI, AppKit and WebKit on macOS 14 or later. It shares the iPhone app’s game server, mod library, HUD data and save format. The game window supports full screen and a resizable sidebar. Click the portrait for a separate character inspector. Collapse Vitals to make room for navigation. Use the Aa toolbar button to adjust the reading width, font and theme while playing. Settings (⌘,) also controls character animation and ambient effects. The Mac respects Reduce Motion.
+
+Build with Xcode 26 or newer and XcodeGen. From the repository root, run `scripts/build_mac.sh /path/to/DoL.ipa` with a matching ModLoader or Lyra release IPA from this project. The script extracts only the game resources, compiles the native application for Apple silicon and Intel and writes a ZIP to `dist/`. The app uses an ad hoc signature and is not notarized. Unzip and move the app to Applications. Quit any earlier Catalyst preview of the same edition before opening the native app.
+
+| Action | Shortcut |
+| --- | --- |
+| Increase or decrease text size | ⌘+ or ⌘− |
+| Reset text size | ⌘0 |
+| Toggle sidebar | ⌘B |
+| Character inspector | ⌥⌘I |
+| Mod manager | ⇧⌘M |
+| Saves and Sync | ⇧⌘S |
+| Quick Save | ⌘S |
+| Quick Load | ⇧⌘L |
+| Reload game | ⌘R |
+
+Drop mod ZIP files into Mod Manager, choose Import (⌘I), or use Browse to filter by category and search by name, description or author. Reload the game to apply changes. Save your progress before reloading.
+
+### Continue an iPhone game
+
+1. Use the same edition and compatible mods on both devices. Keep a separate save export. Save in-game on the phone, then sync from **Manager → Saves**.
+2. Choose **Game → Saves and Sync → Link Existing File** on Mac. Select the same JSON file in iCloud Drive. For folder sync, use **Link Folder** and select the same directory. Folder snapshots use the bundle ID in the filename. If sideloading changed the phone’s bundle ID, link its snapshot JSON directly to sync saves.
+3. Choose **Restore** before uploading anything from the Mac. Restore backs up the local browser state and reloads the game. Load the desired slot in-game.
+4. Save in-game and use **Upload Saves** before switching devices. Wait for iCloud Drive to transfer the file, then restore on the other device. Quick Save alone saves locally. Enable **Include mods and profiles** in folder mode to sync mods.
 
 ## Features
 

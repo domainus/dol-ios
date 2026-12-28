@@ -10,7 +10,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
-    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MACCATALYST: YES
+    DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     CODE_SIGN_STYLE: Manual
@@ -79,3 +80,36 @@ targets:
         INFOPLIST_FILE: ios/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_BITCODE: NO
+
+  DoLMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: macos/Sources
+      - path: ios/Sources
+        excludes:
+          - ContentView.swift
+          - ControlSheetView.swift
+          - DoLApp.swift
+          - FolderPickerView.swift
+          - ModBrowserView.swift
+          - ModDetailView.swift
+          - NativeChromeViews.swift
+      - path: catalog/mods.json
+        buildPhase: resources
+      - path: ios/GameBundle
+        type: folder
+        optional: true
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.domainus.dol
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        INFOPLIST_KEY_CFBundleIconFile: AppIcon
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.games
+        APP_DISPLAY_NAME: "Degrees of Lewdity"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_ENTITLEMENTS: macos/DoL.entitlements

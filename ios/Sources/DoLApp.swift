@@ -55,6 +55,9 @@ struct DoLApp: App {
                 webBridge: webBridge,
                 server: server
             )
+            #if targetEnvironment(macCatalyst)
+            .frame(minWidth: 800, minHeight: 560)
+            #endif
             .onOpenURL { url in
                 _ = modStore.importMod(from: url)
             }
@@ -70,9 +73,11 @@ struct DoLApp: App {
                         volume: displaySettings.ambientSoundscapeVolume,
                         hud: hudState
                     )
+                    #if !targetEnvironment(macCatalyst)
                     Task {
                         await catalog.checkAppUpdateIfNeeded()
                     }
+                    #endif
                     if cloudSync.isConfigured && cloudSync.autoSyncEnabled {
                         Task {
                             await cloudSync.checkRemoteSnapshot()
@@ -117,5 +122,11 @@ struct DoLApp: App {
                 }
             }
         }
+        #if targetEnvironment(macCatalyst)
+        .commands {
+            // All views share a single game server and WebView bridge.
+            CommandGroup(replacing: .newItem) {}
+        }
+        #endif
     }
 }
