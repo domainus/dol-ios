@@ -134,7 +134,7 @@ struct ContentView: View {
                         Divider()
                     }
 
-                    ZStack {
+                    let gameView = ZStack {
                         WebViewContainer(
                             url: server.baseURL,
                             reloadToken: reloadToken,
@@ -240,7 +240,10 @@ struct ContentView: View {
                             )
                         }
                     }
-                    .overlay(alignment: .bottom) {
+
+                    // Reserve the dock's actual height, including for fixed-position web controls.
+                    VStack(spacing: 0) {
+                        gameView
                         if useNativeInGameChrome && !isIPadLayout {
                             let compactHeight = safeSize.height < 500
                             NativeIPhoneBottomBar(
