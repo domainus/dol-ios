@@ -46,8 +46,8 @@ def github_get(url: str) -> object:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def existing_release_tags(repo: str) -> set[str]:
-    tags: set[str] = set()
+def release_assets(repo: str) -> dict[str, set[str]]:
+    assets: dict[str, set[str]] = {}
     page = 1
     while True:
         url = f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}"
@@ -55,17 +55,20 @@ def existing_release_tags(repo: str) -> set[str]:
             items = github_get(url)
         except urllib.error.HTTPError as err:
             if err.code == 404:
-                return set()
+                return {}
             raise
         if not isinstance(items, list) or not items:
             break
         for rel in items:
             if "tag_name" in rel:
-                tags.add(rel["tag_name"])
+                assets[rel["tag_name"]] = {
+                    asset["name"] for asset in rel.get("assets", [])
+                    if asset.get("state") == "uploaded" and asset.get("size", 0) > 0
+                }
         if len(items) < 100:
             break
         page += 1
-    return tags
+    return assets
 
 
 def extract_game_version(tag: str) -> str:
@@ -120,7 +123,7 @@ def main() -> int:
 
     wrapper_rev = read_wrapper_revision()
     wanted_tracks = [t.strip() for t in args.tracks.split(",") if t.strip()]
-    known_tags = set() if args.force else existing_release_tags(args.repo)
+    published = {} if args.force else release_assets(args.repo)
 
     pending: list[dict] = []
     for track in wanted_tracks:
@@ -134,13 +137,16 @@ def main() -> int:
             continue
         upstream_tag = rel["tag_name"]
         release_tag = make_release_tag(track, upstream_tag, wrapper_rev)
-        if not args.force and release_tag in known_tags:
-            print(f"[up-to-date] {track}: {release_tag}", file=sys.stderr)
-            continue
-
         base_game_version = extract_game_version(upstream_tag)
         # Append wrapper revision (e.g., 0.5.12.13.2) so AltStore/SideStore detects wrapper updates even on same upstream DoL version
         app_version = f"{base_game_version}.{wrapper_rev}" if wrapper_rev > 1 else base_game_version
+        files = published.get(release_tag, set())
+        stem = f"DoL-{track}-{app_version}"
+        reuse_ipa = f"{stem}.ipa" in files
+        if reuse_ipa and f"{stem}-native-macOS.zip" in files:
+            print(f"[up-to-date] {track}: {release_tag}", file=sys.stderr)
+            continue
+
         published_at = rel.get("published_at") or rel.get("created_at") or "2026-01-01T00:00:00Z"
         build_digits = re.sub(r"\D+", "", published_at)
         upstream_build = build_digits[:12] if len(build_digits) >= 12 else "1"
@@ -149,6 +155,7 @@ def main() -> int:
         pending.append(
             {
                 "track": track,
+                "reuse_ipa": reuse_ipa,
                 "upstream_repo": upstream_repo,
                 "upstream_tag": upstream_tag,
                 "upstream_url": rel.get("html_url", f"https://github.com/{upstream_repo}/releases/tag/{upstream_tag}"),

@@ -4,6 +4,10 @@ Self-contained unsigned iOS `.ipa` builder and auto-synced AltStore / SideStore 
 
 > No game files or assets are committed to this repository. Game releases are fetched from upstream at build time by GitHub Actions or locally via `scripts/build_ipa.sh`.
 
+## Automatic releases
+
+Every six hours, the release workflow checks ModLoader and Lyra. Each updated edition gets an iOS IPA and a universal native Mac ZIP on the same GitHub release. The Mac build uses the game resources from that exact IPA. If the ZIP is missing, the next check uses the published IPA to rebuild it. AltStore and SideStore continue to receive only IPAs.
+
 ## Native macOS app
 
 The `DoLMac` target uses SwiftUI, AppKit and WebKit on macOS 14 or later. It shares the iPhone app’s game server, mod library, HUD data and save format. The game window supports full screen and a resizable sidebar. Click the portrait for a separate character inspector. Collapse Vitals to make room for navigation. Use the Aa toolbar button to adjust the reading width, font and theme while playing. Settings (⌘,) also controls character animation and ambient effects. The Mac respects Reduce Motion.
@@ -52,7 +56,7 @@ Drop mod ZIP files into Mod Manager, choose Import (⌘I), or use Browse to filt
   - Comfortable reading measure on iPad (`iPad Comfortable Reading Width`), manual 85%–140% scale override, safe-area inset handling, Keep Screen Awake toggle, **two-finger swipe** to toggle the sidebar, and **iPad hardware keyboard shortcuts** (`⌘R` Reload, `⌘M` Manager, `⌘B` Sidebar, `⌘S` iCloud Sync, `1–9` pick choices).
 - **Streaming Local Server:**
   - Loopback-only (`127.0.0.1`) HTTP server (`Network.framework`) with 256 KB chunked file streaming (avoids iOS RAM spikes on large `.mod.zip` archives), HTTP `Range` support, dynamic `/modList.json`, and optional disk-backed `/img/` overrides (`img-overrides/`).
-- **Auto-sync with upstream:** Checks [Lyoko-Jeremie/DoLModLoaderBuild](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild) and [DoL-Lyra/Lyra](https://github.com/DoL-Lyra/Lyra) every 6 hours, builds fresh `.ipa` packages, publishes GitHub Releases, and updates `altstore/source.json`.
+- **Auto-sync with upstream:** Checks [Lyoko-Jeremie/DoLModLoaderBuild](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild) and [DoL-Lyra/Lyra](https://github.com/DoL-Lyra/Lyra) every 6 hours, builds matching iOS and native macOS packages, publishes GitHub Releases, and updates `altstore/source.json`.
 
 ## Install via AltStore / SideStore
 

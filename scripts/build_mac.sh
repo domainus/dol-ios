@@ -29,6 +29,7 @@ xcodegen generate
 xcodebuild -quiet -project DoLiOS.xcodeproj -scheme DoLMac -configuration Release \
   -destination 'generic/platform=macOS' \
   -derivedDataPath "$root/build/MacDerivedData-$variant" \
+  ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   PRODUCT_BUNDLE_IDENTIFIER="$id" APP_DISPLAY_NAME="$name" \
   MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" build
 app="$name.app"
@@ -43,6 +44,15 @@ iconutil -c icns AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 plutil -replace CFBundleIconFile -string AppIcon "$app/Contents/Info.plist"
 codesign --force --sign - --entitlements "$root/macos/DoL.entitlements" "$app"
 codesign --verify --strict "$app"
+archs=$(lipo -archs "$app/Contents/MacOS/DoLMac")
+[[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]] || {
+  echo "Expected a universal Mac app, found $archs" >&2
+  exit 1
+}
+[[ $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") == "$id" ]]
+[[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$version" ]]
+cmp ios/GameBundle/index.html "$app/Contents/Resources/GameBundle/index.html"
 out="$root/dist/DoL-$variant-$version-native-macOS.zip"
 ditto -c -k --keepParent "$app" "$out"
+unzip -tq "$out"
 echo "$out"

@@ -1,4 +1,4 @@
-name: Sync Upstream & Release IPA
+name: Sync Upstream & Release iOS and macOS
 
 on:
   schedule:
@@ -76,10 +76,11 @@ jobs:
           MATRIX_JSON: ${{ needs.check-upstream.outputs.matrix }}
         run: |
           set -euo pipefail
-          chmod +x scripts/build_ipa.sh
+          chmod +x scripts/build_ipa.sh scripts/build_mac.sh
 
           python3 - <<'PY'
           import json, os, subprocess, sys
+          from pathlib import Path
 
           items = json.loads(os.environ["MATRIX_JSON"])["include"]
           if not items:
@@ -99,6 +100,7 @@ jobs:
               asset_pattern = item.get("asset_pattern", "")
               ipa_path = f"dist/DoL-{track}-{game_version}.ipa"
 
+              mac_path = f"dist/DoL-{track}-{game_version}-native-macOS.zip"
               print(f"\n=== Building track: {track} ({release_tag}) ===", flush=True)
               cmd = [
                   "./scripts/build_ipa.sh",
@@ -114,13 +116,38 @@ jobs:
               ]
               if asset_pattern:
                   cmd.extend(["--asset-pattern", asset_pattern])
-              subprocess.run(cmd, check=True)
+              if item["reuse_ipa"]:
+                  # Repair a partial release without changing its published iOS build.
+                  subprocess.run(["gh", "release", "download", release_tag, "--pattern",
+                                  Path(ipa_path).name, "--dir", "dist"], check=True)
+              else:
+                  subprocess.run(cmd, check=True)
 
               # Verify AltStore / SideStore structure
               listing = subprocess.check_output(["unzip", "-l", ipa_path], text=True)
               assert "Payload/DoLiOS.app/Info.plist" in listing, "Missing Info.plist in IPA"
               assert "Payload/DoLiOS.app/GameBundle/index.html" in listing, "Missing GameBundle/index.html in IPA"
               assert "Payload/DoLiOS.app/PlugIns/" not in listing, "Unexpected PlugIns directory in IPA"
+
+              subprocess.run(["./scripts/build_mac.sh", ipa_path], check=True)
+              if not Path(mac_path).is_file():
+                  raise RuntimeError(f"Missing matching Mac archive: {mac_path}")
+
+              mac_notes = (
+                  "### Native macOS app\n\n"
+                  f"Unzip `{Path(mac_path).name}` and move the app to Applications. "
+                  "Requires macOS 14 or later on Apple silicon or Intel. "
+                  "The app is ad hoc signed and has not been notarized.\n\n"
+                  "To continue from iPhone, open **Game → Saves and Sync**, link the same "
+                  "iCloud Drive file or folder for this edition and restore before uploading.\n\n"
+              )
+              if item["reuse_ipa"]:
+                  body = subprocess.check_output(["gh", "release", "view", release_tag,
+                                                  "--json", "body", "--jq", ".body"], text=True)
+                  if "### Native macOS app" not in body:
+                      subprocess.run(["gh", "release", "edit", release_tag, "--notes", mac_notes + body], check=True)
+                  subprocess.run(["gh", "release", "upload", release_tag, mac_path, "--clobber"], check=True)
+                  continue
 
               title = f"{display_name} v{game_version} ({track})"
               meta = json.dumps({
@@ -130,6 +157,7 @@ jobs:
                   "upstreamTag": upstream_tag,
               }, separators=(",", ":"))
               notes = (
+                  mac_notes + "### iPhone and iPad\n\n"
                   f"Automated iOS IPA build synced from [{upstream_repo}@{upstream_tag}]({upstream_url}).\n\n"
                   f"- **Track:** `{track}`\n"
                   f"- **Bundle ID:** `{bundle_id}`\n"
@@ -146,10 +174,10 @@ jobs:
               ).returncode == 0
 
               if exists:
-                  subprocess.run(["gh", "release", "upload", release_tag, ipa_path, "--clobber"], check=True)
+                  subprocess.run(["gh", "release", "upload", release_tag, ipa_path, mac_path, "--clobber"], check=True)
                   subprocess.run(["gh", "release", "edit", release_tag, "--title", title, "--notes", notes], check=True)
               else:
-                  subprocess.run(["gh", "release", "create", release_tag, ipa_path, "--title", title, "--notes", notes], check=True)
+                  subprocess.run(["gh", "release", "create", release_tag, ipa_path, mac_path, "--title", title, "--notes", notes], check=True)
           PY
 
   update-altstore-source:
