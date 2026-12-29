@@ -33,16 +33,20 @@ struct ModWindow: View {
                 case "Updates": updates
                 default: installed
                 }
-                Divider()
-                HStack {
-                    if let message = error ?? (tab == "Browse" ? catalog.catalogError : nil) {
-                        Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.primary).textSelection(.enabled)
-                    } else {
-                        Text(store.statusBanner ?? "Drop mod ZIP files here").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if store.pendingReload { Button("Reload Game") { game.requestReload() }.buttonStyle(.borderedProminent) }
-                }.font(.callout).padding(.horizontal, 16).padding(.vertical, 9).background(.bar)
+                let message = error ?? (tab == "Browse" ? catalog.catalogError : nil)
+                if message != nil || store.pendingReload || store.statusBanner != nil {
+                    HStack {
+                        if let message {
+                            Label(message, systemImage: "exclamationmark.triangle").textSelection(.enabled)
+                        } else {
+                            Text(store.statusBanner ?? "Mods changed").foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if store.pendingReload {
+                            Button("Reload Game") { game.requestReload() }.buttonStyle(.borderedProminent)
+                        }
+                    }.font(.callout).padding(.horizontal, 16).padding(.vertical, 9).background(.bar)
+                }
             }
             .navigationTitle(tab)
             .toolbar {
@@ -53,12 +57,8 @@ struct ModWindow: View {
                         ForEach(Set(catalog.items.map(\.category)).sorted(), id: \.self) { Text($0) }
                     }.pickerStyle(.menu).fixedSize()
                 }
-                Button("Import", systemImage: "plus") {
-                    let panel = NSOpenPanel()
-                    panel.allowedContentTypes = [.zip, .json]
-                    panel.allowsMultipleSelection = true
-                    if panel.runModal() == .OK { add(panel.urls) }
-                }.help("Import Mods or Profiles (⌘I)").keyboardShortcut("i")
+                Button("Import", systemImage: "plus", action: chooseFiles)
+                    .help("Import Mods or Profiles (⌘I)").keyboardShortcut("i")
                 Button("Show in Finder", systemImage: "folder") {
                     NSWorkspace.shared.open(store.modsDirectoryURL)
                 }.help("Show Mods in Finder")
@@ -76,6 +76,13 @@ struct ModWindow: View {
             Button("Remove", role: .destructive) { store.deleteMod(filename: mod.filename) }
             Button("Cancel", role: .cancel) {}
         } message: { Text($0.displayName) }
+    }
+
+    private func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.zip, .json]
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK { add(panel.urls) }
     }
 
     private func add(_ urls: [URL]) {
@@ -96,10 +103,15 @@ struct ModWindow: View {
                     Text(String((store.mods.firstIndex(where: { $0.id == mod.id }) ?? 0) + 1))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         .frame(minWidth: 20, alignment: .trailing).help("Load Order")
-                    Toggle(mod.displayName, isOn: Binding(get: { mod.enabled }, set: { store.toggleMod(mod.filename, enabled: $0) }))
-                        .toggleStyle(.checkbox).help(mod.filename)
+                    Image(systemName: "puzzlepiece.extension.fill")
+                        .font(.title2).foregroundStyle(mod.enabled ? Color.accentColor : .secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(mod.displayName).font(.headline).lineLimit(2).help(mod.filename)
+                        if let tag = mod.installedTag { Text(tag).foregroundStyle(.secondary) }
+                    }
                     Spacer()
-                    Text(mod.installedTag ?? "").foregroundStyle(.secondary)
+                    Toggle(mod.displayName, isOn: Binding(get: { mod.enabled }, set: { store.toggleMod(mod.filename, enabled: $0) }))
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     Menu {
                         Button("Load First") { store.promoteModToTop(mod.filename) }
                             .disabled(store.mods.first?.id == mod.id)
@@ -118,8 +130,16 @@ struct ModWindow: View {
             }.onMove(perform: store.moveMods)
         }.overlay {
             if store.mods.isEmpty {
-                ContentUnavailableView("No installed mods", systemImage: "puzzlepiece.extension", description: Text("Drop a mod ZIP here or choose Browse."))
-                    .allowsHitTesting(false)
+                ContentUnavailableView {
+                    Label("Add Mods", systemImage: "puzzlepiece.extension.fill")
+                } description: {
+                    Text("Explore the catalog or drop a mod ZIP into this window.")
+                } actions: {
+                    HStack {
+                        Button("Import…", action: chooseFiles)
+                        Button("Browse") { tab = "Browse" }.buttonStyle(.borderedProminent)
+                    }.controlSize(.large).fixedSize()
+                }
             }
         }
     }
@@ -129,17 +149,37 @@ struct ModWindow: View {
             (category == "All Categories" || category == item.category) &&
                 (query.isEmpty || [item.name, item.author, item.summary].contains { $0.localizedCaseInsensitiveContains(query) })
         }
-        return List(matches) { item in
+        return ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 285), spacing: 28, alignment: .top)], spacing: 0) {
+                ForEach(matches) { item in
+                    catalogEntry(item)
+                }
+            }.padding(.horizontal, 24)
+        }
+        .overlay {
+            if matches.isEmpty {
+                if catalog.isLoadingCatalog { ProgressView("Loading Catalog") }
+                else { ContentUnavailableView.search(text: query.isEmpty ? category : query) }
+            }
+        }
+        .searchable(text: $query, prompt: "Search mods and authors").task { await catalog.fetchCatalogIfNeeded() }
+    }
+
+    private func catalogEntry(_ item: CatalogModItem) -> some View {
+        let categories: [String: (String, Color)] = [
+            "Visuals": ("paintpalette", .pink), "Combat": ("shield", .orange),
+            "NPCs & Story": ("book", .purple), "Frameworks": ("shippingbox", .indigo),
+            "QoL": ("wand.and.stars", .teal), "Gameplay": ("gamecontroller", .blue)
+        ]
+        let (icon, color) = categories[item.category] ?? ("puzzlepiece.extension", .blue)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
-                let icons = ["Visuals": "paintpalette", "Combat": "shield", "NPCs & Story": "book",
-                             "Frameworks": "shippingbox", "QoL": "wand.and.stars", "Gameplay": "gamecontroller"]
-                Image(systemName: icons[item.category] ?? "puzzlepiece.extension")
-                    .font(.title2).foregroundStyle(Color.accentColor)
-                    .frame(width: 42, height: 42).background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
+                Image(systemName: icon)
+                    .font(.title2.weight(.semibold)).foregroundStyle(.white)
+                    .frame(width: 46, height: 46).background(color.gradient, in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).font(.headline)
-                    Text(item.author + " · " + item.category).font(.caption).foregroundStyle(.secondary)
-                    Text(item.summary).font(.callout).foregroundStyle(.secondary).lineLimit(2).help(item.summary)
+                    Text(item.name).font(.headline).lineLimit(2).help(item.name)
+                    Text(item.author + " · " + item.category).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
                 if catalog.installingIds.contains(item.id) {
@@ -154,22 +194,18 @@ struct ModWindow: View {
                         }
                     }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.accentColor)
                 }
-            }.padding(.vertical, 8)
-        }
-        .overlay {
-            if matches.isEmpty {
-                if catalog.isLoadingCatalog { ProgressView("Loading Catalog") }
-                else { ContentUnavailableView.search(text: query.isEmpty ? category : query) }
             }
-        }
-        .searchable(text: $query, prompt: "Search mods and authors").task { await catalog.fetchCatalogIfNeeded() }
+            Text(item.summary).foregroundStyle(.secondary).lineLimit(3, reservesSpace: true)
+                .help(item.summary).textSelection(.enabled)
+            Divider()
+        }.padding(.top, 18)
     }
 
     private var profiles: some View {
         VStack {
             HStack {
-                TextField("Profile name", text: $profile)
-                Button("Save Load Order") { store.saveCurrentAsProfile(name: profile); profile = "" }.disabled(profile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                TextField("Profile name", text: $profile).textFieldStyle(.roundedBorder)
+                Button("Save Load Order") { store.saveCurrentAsProfile(name: profile); profile = "" }.buttonStyle(.borderedProminent).disabled(profile.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding()
             List(store.profiles) { item in
                 HStack {
@@ -228,12 +264,13 @@ struct SaveWindow: View {
 
     var body: some View {
         Form {
-            Section("iCloud Drive") {
+            Section {
                 HStack(spacing: 12) {
-                    Image(systemName: cloud.pendingRemoteUpdate != nil ? "icloud.and.arrow.down" : "icloud")
-                        .font(.largeTitle).foregroundStyle(.blue)
+                    Image(systemName: cloud.pendingRemoteUpdate != nil ? "icloud.and.arrow.down.fill" : "icloud.fill")
+                        .font(.system(size: 32)).foregroundStyle(.blue.gradient)
+                        .frame(width: 60, height: 60).background(.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 15))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(cloud.folderName ?? "iCloud Drive").font(.headline)
+                        Text(cloud.folderName ?? "iCloud Drive").font(.title2.bold())
                         Text(cloud.lastStatusMessage).foregroundStyle(.secondary)
                         if let remote = cloud.remoteSummary {
                             HStack(spacing: 4) { Text(remote.deviceName); Text("·"); Text(remote.updatedAt, style: .relative) }
@@ -256,9 +293,9 @@ struct SaveWindow: View {
                         Button("Unlink") { cloud.unlinkFolder() }
                     }.disabled(cloud.isSyncing)
                 } else {
-                    Text("Choose the same file or folder as your iPhone. Restore its saves before playing on this Mac.")
+                    Text("Choose the file or folder you use on your iPhone. Restore your saves before playing on this Mac.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        Button("Link Existing File…") { link(.file) }
+                        Button("Link Existing File…") { link(.file) }.buttonStyle(.borderedProminent)
                         Button("Link Folder…") { link(.folder) }
                         Button("Create File…") { Task { await create() } }
                     }
@@ -266,7 +303,7 @@ struct SaveWindow: View {
             }
             Section("Game Saves") {
                 if !slots.contains(where: \.occupied) {
-                    Label("No saved games in the current session", systemImage: "tray").foregroundStyle(.secondary)
+                    Label("No saved games yet", systemImage: "tray").foregroundStyle(.secondary).padding(.vertical, 6)
                 }
                 ForEach(slots.filter(\.occupied)) { slot in
                     HStack {
@@ -286,7 +323,6 @@ struct SaveWindow: View {
                         }
                     }
                 }
-                Button("Refresh Slots") { Task { slots = await game.bridge.inspectSaveSlots() } }
             }
             Section("Disk Saves") {
                 ForEach(store.saves) { entry in
@@ -295,6 +331,11 @@ struct SaveWindow: View {
                 Button("Show Saves in Finder") { NSWorkspace.shared.open(store.savesDirectoryURL) }
             }
         }.formStyle(.grouped).frame(minWidth: 500, minHeight: 380)
+        .toolbar {
+            Button("Refresh Slots", systemImage: "arrow.clockwise") {
+                Task { slots = await game.bridge.inspectSaveSlots() }
+            }.help("Refresh Save Slots")
+        }
         .task { slots = await game.bridge.inspectSaveSlots(); await cloud.checkRemoteSnapshot() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
             guard let window = event.object as? NSWindow, window.title == "Saves and Sync" else { return }

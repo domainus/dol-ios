@@ -27,21 +27,36 @@ struct DesktopSettings: View {
                     Toggle("Ambient sound", isOn: $sound)
                     Slider(value: $volume, in: 0...1) { Label("Volume", systemImage: "speaker.wave.2") }.disabled(!sound)
                 }
-            }.formStyle(.grouped).tabItem { Label("Immersion", systemImage: "moon.stars") }
+            }.toggleStyle(.switch).formStyle(.grouped).tabItem { Label("Immersion", systemImage: "moon.stars") }
             VStack {
-                ScrollView { Text(logs.entries.joined(separator: "\n")).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay { if logs.entries.isEmpty { ContentUnavailableView("No Log Entries", systemImage: "terminal") } }
+                List(Array(logs.entries.enumerated()), id: \.offset) { _, line in
+                    // A mod can log an entire data URL. Bound layout work and keep the full entry for copying.
+                    let preview = line.prefix(512)
+                    Text(verbatim: String(preview) + (preview.endIndex == line.endIndex ? "" : "…"))
+                        .font(.system(.caption, design: .monospaced))
+                        .lineLimit(4).textSelection(.enabled)
+                        .contextMenu {
+                            Button("Copy Full Entry") { copy(line) }
+                        }
+                }
+                .listStyle(.inset)
+                .overlay {
+                    if logs.entries.isEmpty { ContentUnavailableView("No Log Entries", systemImage: "terminal") }
+                }
                 HStack {
                     Text("\(logs.entries.count) entries").foregroundStyle(.secondary)
                     Spacer()
                     Button("Copy All") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(logs.entries.joined(separator: "\n"), forType: .string)
+                        copy(logs.entries.joined(separator: "\n"))
                     }
                     Button("Clear") { logs.clear() }
                 }.disabled(logs.entries.isEmpty)
             }.padding().tabItem { Label("Logs", systemImage: "terminal") }
-        }.frame(width: 500, height: 405)
+        }.frame(width: 500, height: 482)
+    }
+
+    private func copy(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
     }
 }

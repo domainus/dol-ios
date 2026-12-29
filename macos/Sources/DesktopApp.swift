@@ -12,7 +12,7 @@ final class GameSession: ObservableObject {
     let server: LocalGameServer
     private var transferring = false
     @Published var reloadID = UUID()
-    @Published var columns: NavigationSplitViewVisibility = .all
+    @Published var columns: NavigationSplitViewVisibility = .detailOnly
 
     init() {
         let store = self.store
@@ -137,12 +137,12 @@ struct DesktopApp: App {
 
         Window("Mod Manager", id: "mods") {
             ModWindow(game: game, store: game.store, catalog: game.catalog)
-        }.defaultSize(width: 800, height: 570)
+        }.defaultSize(width: 910, height: 640)
 
         Window("Character", id: "character") {
             ScrollView { CharacterPanel(hud: game.hud, expanded: true).padding(20) }
                 .frame(minWidth: 290, minHeight: 400)
-        }.defaultSize(width: 380, height: 720)
+        }.defaultSize(width: 370, height: 760)
 
         Window("Saves and Sync", id: "saves") {
             SaveWindow(game: game, cloud: game.cloud, store: game.store)

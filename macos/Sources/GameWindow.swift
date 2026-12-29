@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 struct GameWindow: View {
     @ObservedObject var game: GameSession
@@ -13,7 +14,7 @@ struct GameWindow: View {
     @AppStorage("mac.width") private var width = 820.0
     @AppStorage("mac.scale") private var scale = 1.0
     @AppStorage("mac.theme") private var theme = AppleThemeAppearance.dark
-    @AppStorage("mac.font") private var font = AppleReadingFont.system
+    @AppStorage("mac.font") private var font = AppleReadingFont.serif
     @AppStorage("mac.animation") private var animation = true
     @AppStorage("mac.transitions") private var transitions = true
     @AppStorage("mac.atmosphere") private var atmosphere = true
@@ -52,16 +53,18 @@ struct GameWindow: View {
                         }
                     }
                 }
-                Section("Library") {
-                    Button("Mod Manager", systemImage: "puzzlepiece.extension") { openWindow(id: "mods") }
-                        .badge(store.mods.filter(\.enabled).count)
-                    Button("Saves and Sync", systemImage: cloud.pendingRemoteUpdate == nil ? "icloud" : "icloud.and.arrow.down") { openWindow(id: "saves") }
-                        .help(cloud.lastStatusMessage)
-                    SettingsLink { Label("Settings", systemImage: "gearshape") }
+                if !hud.isInGame {
+                    Section("Library") {
+                        Button("Mod Manager", systemImage: "puzzlepiece.extension") { openWindow(id: "mods") }
+                            .badge(store.mods.filter(\.enabled).count)
+                        Button("Saves and Sync", systemImage: "icloud") { openWindow(id: "saves") }
+                            .help(cloud.lastStatusMessage)
+                    }
                 }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 400)
+            .buttonStyle(.plain)
+            .navigationSplitViewColumnWidth(min: 224, ideal: 252, max: 330)
         } detail: {
             VStack(spacing: 0) {
                 if store.pendingReload {
@@ -73,6 +76,28 @@ struct GameWindow: View {
                 if let update = cloud.pendingRemoteUpdate {
                     Button("Review newer save from " + update.deviceName) { openWindow(id: "saves") }.padding(8)
                 }
+                if hud.isInGame && !hud.hasActiveOverlay {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(hud.location.capitalized)
+                                .font(.system(size: 29, weight: .semibold, design: .serif))
+                                .lineLimit(1).minimumScaleFactor(0.72)
+                            Text([hud.dateText, hud.timeText].filter { !$0.isEmpty }.joined(separator: "   ·   "))
+                                .foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                        }
+                        Spacer()
+                        if !hud.weatherSummary.isEmpty {
+                            ViewThatFits(in: .horizontal) {
+                                Label(hud.weatherSummary, systemImage: hud.weatherSymbol).fixedSize()
+                                Image(systemName: hud.weatherSymbol).accessibilityLabel(hud.weatherSummary)
+                            }
+                            .symbolRenderingMode(.multicolor).foregroundStyle(.secondary)
+                            .help(hud.weatherSummary)
+                        }
+                    }
+                    .padding(.horizontal, 32).padding(.top, 14).padding(.bottom, 4)
+                    .frame(maxWidth: width)
+                }
                 WebViewContainer(url: game.server.baseURL, reloadToken: game.reloadID,
                     effectiveScale: scale, iPadReadingLayout: false, twoFingerSidebarGesture: false,
                     numberKeyChoices: numbers, appleThemeEnabled: true, themeAppearance: theme,
@@ -80,10 +105,9 @@ struct GameWindow: View {
                     passageTransitionsEnabled: transitions && !reduceMotion, modStore: store, logStore: game.logs,
                     hudState: hud, bridge: game.bridge, onSavedFile: { cloud.mirrorExportedSave(fileURL: $0) },
                     onScrollChromeDimmed: { _ in })
-                    .frame(maxWidth: width)
+                    .frame(maxWidth: hud.isInGame && !hud.hasActiveOverlay ? width : .infinity)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.backdropColor)
-                    .overlay { if atmosphere && !reduceMotion && hud.isInGame { AmbientAtmosphereView(hud: hud).allowsHitTesting(false) } }
                 if let status = store.statusBanner {
                     HStack {
                         Image(systemName: "info.circle").foregroundStyle(.secondary)
@@ -99,8 +123,13 @@ struct GameWindow: View {
                         }
                 }
             }
-            .navigationTitle(hud.isInGame && !hud.location.isEmpty ? hud.location.capitalized : (store.isLyraBuild ? "Degrees of Lewdity Lyra" : "Degrees of Lewdity"))
-            .navigationSubtitle(hud.isInGame ? [hud.dateText, hud.timeText, hud.weatherSummary].filter { !$0.isEmpty }.joined(separator: "  ·  ") : "")
+            .background(theme.backdropColor)
+            .overlay {
+                if atmosphere && !reduceMotion && hud.isInGame && !hud.hasActiveOverlay {
+                    AmbientAtmosphereView(hud: hud).opacity(0.45).allowsHitTesting(false)
+                }
+            }
+            .navigationTitle(store.isLyraBuild ? "Degrees of Lewdity Lyra" : "Degrees of Lewdity")
             .toolbar {
                 ToolbarItemGroup(placement: .navigation) {
                     if hud.isInGame {
@@ -111,7 +140,7 @@ struct GameWindow: View {
                     }
                 }
                 ToolbarItemGroup {
-                    if hud.hasActiveOverlay {
+                    if hud.hasActiveOverlay && (hud.isInGame || hud.isStartScreen) {
                         Button("Close Menu", systemImage: "xmark.circle") { game.bridge.closeActiveOverlay() }
                             .keyboardShortcut(.escape, modifiers: []).help("Close Menu (Esc)")
                     }
@@ -126,15 +155,36 @@ struct GameWindow: View {
                     Button("Reading", systemImage: "textformat.size") { reading.toggle() }
                         .help("Reading Appearance")
                         .popover(isPresented: $reading) { ReadingControls().frame(width: 280).padding(18) }
-                    Button("Mod Manager", systemImage: "puzzlepiece.extension") { openWindow(id: "mods") }
-                        .help("Mod Manager (⇧⌘M)")
-                    Button("Saves and Sync", systemImage: cloud.pendingRemoteUpdate == nil ? "icloud" : "icloud.and.arrow.down") { openWindow(id: "saves") }
-                        .help("Saves and Sync (⇧⌘S)")
                     if hud.isInGame {
                         Button("Character", systemImage: "person.crop.rectangle") { openWindow(id: "character") }
                             .help("Character Inspector (⌥⌘I)")
                     }
+                    if hud.isStartScreen && !hud.hasActiveOverlay {
+                        Button("Game Information", systemImage: "info.circle") {
+                            game.bridge.webView?.evaluateJavaScript("window.__macGameInfo?.()", completionHandler: nil)
+                        }.help("Game Information and Links")
+                    }
+                    Menu {
+                        Button("Saves and Sync", systemImage: "icloud") { openWindow(id: "saves") }
+                        Button("Mod Manager", systemImage: "puzzlepiece.extension") { openWindow(id: "mods") }
+                        Divider()
+                        Button("Reload Game", systemImage: "arrow.clockwise") { game.requestReload() }
+                        SettingsLink { Label("Settings", systemImage: "gearshape") }
+                    } label: { Label("More", systemImage: "ellipsis.circle") }
+                    .menuIndicator(.hidden).help("More Actions")
                 }
+            }
+        }
+        .preferredColorScheme(theme.preferredColorScheme)
+        .onChange(of: hud.isInGame) { _, playing in
+            game.columns = playing ? .all : .detailOnly
+        }
+        .onChange(of: hud.hasActiveOverlay) { _, open in
+            // SugarCube reuses the previous menu's scroll position across destinations.
+            if open {
+                game.bridge.webView?.evaluateJavaScript(
+                    "document.getElementById('customOverlayContent')?.scrollTo({top:0,behavior:'instant'})",
+                    completionHandler: nil)
             }
         }
         .onChange(of: animation && !reduceMotion && hud.isInGame && phase != .background, initial: true) { _, active in
@@ -189,9 +239,14 @@ struct VitalSigns: View {
             ForEach(hud.stats) { stat in
                 HStack(spacing: 10) {
                     Text(stat.label).lineLimit(1).frame(minWidth: 64, alignment: .leading)
-                    ProgressView(value: stat.fraction).tint(stat.tintColor).controlSize(.small)
+                    GeometryReader { proxy in
+                        Capsule().fill(.quaternary)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(stat.tintColor).frame(width: proxy.size.width * stat.fraction)
+                            }
+                    }.frame(height: 5)
                     Text(stat.value, format: .number.precision(.fractionLength(0)))
-                        .foregroundStyle(.secondary).monospacedDigit().frame(minWidth: 26, alignment: .trailing)
+                        .foregroundStyle(.secondary).monospacedDigit().frame(minWidth: 38, alignment: .trailing)
                         .contentTransition(.numericText())
                 }
                 .font(.callout)
@@ -230,20 +285,25 @@ struct CharacterPanel: View {
                 HStack {
                     Label(hud.formattedMoney, systemImage: "wallet.bifold").fontWeight(.semibold)
                     Spacer()
-                    Label(hud.bodyTempText, systemImage: "thermometer.medium").foregroundStyle(hud.bodyTempColor)
-                }.monospacedDigit().font(.callout)
+                    Label(hud.bodyTempText, systemImage: "thermometer.medium").foregroundStyle(.secondary).help(hud.bodyTempText)
+                }.monospacedDigit().font(.callout).lineLimit(1).minimumScaleFactor(0.8)
                 if expanded {
-                    GroupBox("Vitals") { VitalSigns(hud: hud).padding(8) }
+                    Text("Vitals").font(.title3.bold())
+                    VitalSigns(hud: hud)
+                    Divider()
                     if !hud.wornItems.isEmpty {
-                        GroupBox("Outfit") {
+                        Text("Outfit").font(.title3.bold())
+                        Group {
                             VStack(spacing: 10) {
                                 ForEach(hud.wornItems) { item in
-                                    LabeledContent(item.label) {
+                                    HStack {
+                                        Text(item.label).foregroundStyle(.secondary)
+                                        Spacer()
                                         Text(item.name)
                                         Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(item.integrityColor)
                                     }.help("Condition \(item.integrity.formatted(.percent)) · Wetness \(item.wetness.formatted(.percent))")
                                 }
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     if !hud.characterTraits.isEmpty {
@@ -261,19 +321,25 @@ struct CharacterPanel: View {
     }
 
     private var portrait: some View {
-        ZStack {
+        let night = hud.dayState.lowercased() == "night"
+        return ZStack {
+            LinearGradient(colors: night ? [.indigo.opacity(0.55), .purple.opacity(0.12)] :
+                            [.cyan.opacity(0.25), .orange.opacity(0.13)], startPoint: .top, endPoint: .bottom)
             if let banner = hud.bannerImage {
-                Image(nsImage: banner).resizable().scaledToFill().blur(radius: 15).opacity(0.28)
+                Color.clear.overlay { Image(nsImage: banner).resizable().scaledToFill().opacity(0.65) }
             }
+            Ellipse().fill(.black.opacity(0.18)).blur(radius: 4)
+                .frame(width: expanded ? 110 : 65, height: 8)
+                .offset(y: expanded ? 100 : 56)
             if let image = hud.portraitImage {
-                Image(nsImage: image).interpolation(.none).resizable().scaledToFit().padding(.vertical, 8)
+                Image(nsImage: image).interpolation(.none).resizable().scaledToFit()
+                    .scaleEffect(1.26).offset(y: expanded ? 14 : 8)
             } else {
                 Image(systemName: "person.crop.circle").font(.largeTitle).foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: .infinity).frame(height: expanded ? 300 : 154)
-        .background(.quaternary)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .frame(maxWidth: .infinity).frame(height: expanded ? 260 : 150)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
         .overlay(alignment: .bottom) {
             if let change = hud.activeChangeBadges.first {
                 let badge = Text(change).font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 5)

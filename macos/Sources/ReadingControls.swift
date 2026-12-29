@@ -4,17 +4,24 @@ struct ReadingControls: View {
     @AppStorage("mac.width") private var width = 820.0
     @AppStorage("mac.scale") private var scale = 1.0
     @AppStorage("mac.theme") private var theme = AppleThemeAppearance.dark
-    @AppStorage("mac.font") private var font = AppleReadingFont.system
+    @AppStorage("mac.font") private var font = AppleReadingFont.serif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Text("The town is quiet this morning.")
+                .font(.system(size: 17 * scale, design: design))
+                .foregroundStyle(theme == .light ? Color.black : Color.white)
+                .frame(maxWidth: .infinity, minHeight: 55)
+                .padding(.horizontal, 12).multilineTextAlignment(.center)
+                .background(theme.backdropColor, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel("Reading preview")
             HStack(spacing: 10) {
                 ForEach(AppleThemeAppearance.allCases) { choice in
                     Button { theme = choice } label: {
                         Text("Aa")
                             .font(.system(size: 20, weight: .medium, design: design))
                             .foregroundStyle(choice == .light ? Color.black : .white)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: 38)
                             .background(choice.backdropColor, in: RoundedRectangle(cornerRadius: 10))
                             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.secondary.opacity(0.25)) }
                             .padding(3)
@@ -29,8 +36,11 @@ struct ReadingControls: View {
                 }
             }
             Picker("Font", selection: $font) {
-                ForEach(AppleReadingFont.allCases) { Text($0.label).tag($0) }
+                ForEach(AppleReadingFont.allCases) { option in
+                    Text(option == .serif ? "Serif" : option == .rounded ? "Rounded" : "System").tag(option)
+                }
             }.pickerStyle(.segmented).labelsHidden()
+            Divider()
             HStack {
                 Button { scale = max(0.8, scale - 0.05) } label: {
                     Image(systemName: "textformat.size.smaller")
@@ -49,8 +59,8 @@ struct ReadingControls: View {
             HStack {
                 Text(theme.label.replacingOccurrences(of: "iOS ", with: "")).foregroundStyle(.secondary)
                 Spacer()
-                Button("Reset") { width = 820; scale = 1; theme = .dark; font = .system }
-                    .disabled(width == 820 && abs(scale - 1) < 0.001 && theme == .dark && font == .system)
+                Button("Reset") { width = 820; scale = 1; theme = .dark; font = .serif }
+                    .disabled(width == 820 && abs(scale - 1) < 0.001 && theme == .dark && font == .serif)
             }
         }
     }
