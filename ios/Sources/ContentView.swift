@@ -166,10 +166,12 @@ struct ContentView: View {
                                 }
                             }
                         )
+                        .padding(.top, useNativeInGameChrome && displaySettings.appleThemeEnabled &&
+                            (!isIPadLayout || !iPadSidebarVisible) ? 60 : 0)
 
                         // Reactive Ambient Atmosphere (Time-of-day glow, weather particles, combat vignette)
-                        if displaySettings.ambientAtmosphereEnabled && hudState.isInGame {
-                            AmbientAtmosphereView(hud: hudState)
+                        if displaySettings.ambientAtmosphereEnabled && hudState.isInGame && !hudState.hasActiveOverlay {
+                            AmbientAtmosphereView(hud: hudState).opacity(0.5).allowsHitTesting(false)
                         }
 
                         // Layer 2 (iPhone): Dismiss scrim only when expanded drawer is open
@@ -296,6 +298,8 @@ struct ContentView: View {
                                 modStore: modStore,
                                 cloudSync: cloudSync,
                                 catalog: catalog,
+                                showGameInfo: displaySettings.appleThemeEnabled,
+                                onGameInfo: { webBridge.showGameInformation() },
                                 onOpenOverlay: { key in
                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                     webBridge.openOverlay(key: key)
@@ -623,6 +627,7 @@ struct ContentView: View {
         }
         .onChange(of: hudState.hasActiveOverlay) { isOpen in
             if isOpen {
+                if displaySettings.nativeUIEnabled { webBridge.resetMenuScroll() }
                 isReadingChromeDimmed = false
                 if iPhoneStatsExpanded {
                     withAnimation(.easeOut(duration: 0.2)) {

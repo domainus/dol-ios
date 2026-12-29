@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 
 struct GameWindow: View {
     @ObservedObject var game: GameSession
@@ -161,7 +160,7 @@ struct GameWindow: View {
                     }
                     if hud.isStartScreen && !hud.hasActiveOverlay {
                         Button("Game Information", systemImage: "info.circle") {
-                            game.bridge.webView?.evaluateJavaScript("window.__macGameInfo?.()", completionHandler: nil)
+                            game.bridge.showGameInformation()
                         }.help("Game Information and Links")
                     }
                     Menu {
@@ -181,11 +180,7 @@ struct GameWindow: View {
         }
         .onChange(of: hud.hasActiveOverlay) { _, open in
             // SugarCube reuses the previous menu's scroll position across destinations.
-            if open {
-                game.bridge.webView?.evaluateJavaScript(
-                    "document.getElementById('customOverlayContent')?.scrollTo({top:0,behavior:'instant'})",
-                    completionHandler: nil)
-            }
+            if open { game.bridge.resetMenuScroll() }
         }
         .onChange(of: animation && !reduceMotion && hud.isInGame && phase != .background, initial: true) { _, active in
             game.bridge.setPortraitAnimationStreaming(active)

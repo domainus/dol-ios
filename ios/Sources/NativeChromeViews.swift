@@ -192,6 +192,23 @@ private struct EnvironmentAndInventoryPills: View {
 
 // MARK: - iPad Native Liquid Glass Split Sidebar (Layer 2)
 
+private struct PortraitScene: View {
+    let hud: GameHUDState
+    let scenic: Bool
+
+    var body: some View {
+        let night = hud.dayState.lowercased() == "night"
+        LinearGradient(colors: night ? [.indigo.opacity(0.55), .purple.opacity(0.12)] :
+                        [.cyan.opacity(0.25), .orange.opacity(0.13)], startPoint: .top, endPoint: .bottom)
+            .overlay {
+                if scenic, let image = hud.bannerImage ?? hud.weatherImage {
+                    Image(uiImage: image).resizable().scaledToFill().blur(radius: 6).opacity(0.55)
+                }
+            }
+            .clipped()
+    }
+}
+
 struct NativeIPadSidebarView: View {
     @ObservedObject var hud: GameHUDState
     @ObservedObject var modStore: ModStore
@@ -217,8 +234,8 @@ struct NativeIPadSidebarView: View {
         VStack(spacing: 0) {
             // Header with Undo/Redo, Error badge, and Collapse
             HStack(spacing: 0) {
-                Text(hud.location.isEmpty ? "Degrees of Lewdity" : hud.location)
-                    .font(.subheadline.weight(.semibold))
+                Text(hud.location.isEmpty ? "Degrees of Lewdity" : hud.location.capitalized)
+                    .font(.system(.title3, design: .serif, weight: .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 4)
 
@@ -274,14 +291,6 @@ struct NativeIPadSidebarView: View {
                     VStack(spacing: 10) {
                         Button(action: onInspectPortrait) {
                             HStack(alignment: .center, spacing: 0) {
-                                if let sky = hud.weatherImage {
-                                    Image(uiImage: sky)
-                                        .interpolation(.none)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .frame(width: 52, height: portraitHeight)
-                                        .clipped()
-                                }
                                 ZStack(alignment: .bottomTrailing) {
                                     if let img = hud.portraitImage {
                                         Image(uiImage: img)
@@ -289,7 +298,7 @@ struct NativeIPadSidebarView: View {
                                             .resizable()
                                             .scaledToFit()
                                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                            .padding(4)
+                                            .scaleEffect(1.24).offset(y: 8)
                                             .animation(.easeInOut(duration: 0.2), value: hud.portraitRevision)
                                     } else {
                                         Image(systemName: "person.crop.square")
@@ -306,17 +315,7 @@ struct NativeIPadSidebarView: View {
                                 }
                                 .frame(maxWidth: .infinity, minHeight: portraitHeight, maxHeight: portraitHeight)
                                 .background {
-                                    if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
-                                        Image(uiImage: bgImg)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .blur(radius: 10)
-                                            .opacity(0.45)
-                                            .overlay(Color.black.opacity(0.32))
-                                            .clipped()
-                                    } else {
-                                        Color.black.opacity(0.28)
-                                    }
+                                    PortraitScene(hud: hud, scenic: scenicBackdropEnabled)
                                 }
                                 .clipped()
                             }
@@ -327,7 +326,7 @@ struct NativeIPadSidebarView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Character portrait and weather skybox")
+                        .accessibilityLabel("Character portrait")
                         .accessibilityHint("Double-tap to inspect full size")
 
                         HStack(alignment: .center, spacing: 8) {
@@ -402,8 +401,7 @@ struct NativeIPadSidebarView: View {
                             .accessibilityValue(hud.hasQuickSave ? hud.quickSaveLabel : "None")
                         }
                     }
-                    .padding(12)
-                    .liquidGlassCard(cornerRadius: 18)
+                    .padding(.horizontal, 4)
 
                     if !hud.combatEffects.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
@@ -420,7 +418,7 @@ struct NativeIPadSidebarView: View {
 
                     if hud.hasActiveOverlay {
                         Button(action: onCloseOverlay) {
-                            Label("Close Open Overlay", systemImage: "xmark.circle.fill")
+                            Label("Close Menu", systemImage: "xmark.circle.fill")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
@@ -429,38 +427,24 @@ struct NativeIPadSidebarView: View {
                         .liquidGlassCapsule(interactive: true, tint: .accentColor)
                     }
 
-                    // Core Game Overlays Grid
                     if !hud.coreButtons.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("GAME")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                                ForEach(hud.coreButtons) { btn in
-                                    Button {
-                                        onClickDOMButton(btn)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: sfSymbol(forButtonKey: btn.normalizedKey))
-                                                .font(.caption)
-                                            Text(btn.label.lowercased() == "characteristics" ? "CHARACTER" : btn.label)
-                                                .font(.caption.weight(.medium))
-                                                .lineLimit(2)
-                                            Spacer(minLength: 0)
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .frame(minHeight: 44)
-                                        .liquidGlassCard(
-                                            cornerRadius: 13,
-                                            interactive: true,
-                                            tint: btn.isActive ? .accentColor : nil
-                                        )
+                        VStack(spacing: 2) {
+                            ForEach(hud.coreButtons) { btn in
+                                Button { onClickDOMButton(btn) } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: sfSymbol(forButtonKey: btn.normalizedKey))
+                                            .frame(width: 23).foregroundStyle(.tint)
+                                        Text(btn.label == btn.label.uppercased() ? btn.label.capitalized : btn.label)
+                                            .font(.body).lineLimit(2)
+                                        Spacer()
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(btn.label)
+                                    .padding(.horizontal, 12).frame(minHeight: 44)
+                                    .background(Color.accentColor.opacity(btn.isActive ? 0.16 : 0),
+                                                in: RoundedRectangle(cornerRadius: 12))
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(btn.isActive ? .isSelected : [])
                             }
                         }
                     }
@@ -480,15 +464,13 @@ struct NativeIPadSidebarView: View {
                         .liquidGlassCard(cornerRadius: 16)
                     }
 
-                    // Live Stat Meters (includes Allure & temporary status bars)
                     if !hud.stats.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(hud.stats) { stat in
-                                StatGaugeRow(stat: stat)
-                            }
+                        DisclosureGroup("Vitals") {
+                            VStack(spacing: 10) {
+                                ForEach(hud.stats) { stat in StatGaugeRow(stat: stat) }
+                            }.padding(.vertical, 10)
                         }
-                        .padding(12)
-                        .liquidGlassCard(cornerRadius: 18)
+                        .font(.headline).padding(.horizontal, 12)
                     }
 
                     if !hud.tipText.isEmpty {
@@ -618,9 +600,10 @@ struct NativeIPhoneTopBar: View {
                                             .interpolation(.none)
                                             .resizable()
                                             .scaledToFill()
-                                            .frame(width: 26, height: 26, alignment: .top)
+                                            .frame(width: 36, height: 36, alignment: .top)
+                                            .scaleEffect(1.65).offset(y: 8)
                                     }
-                                    .frame(width: 24, height: 24)
+                                    .frame(width: 34, height: 34)
                                     .clipShape(Circle())
                                     .overlay(
                                         Circle()
@@ -637,8 +620,8 @@ struct NativeIPhoneTopBar: View {
                                         .foregroundStyle(.tint)
                                 }
                                 VStack(alignment: .leading, spacing: 0) {
-                                    Text(hud.location.isEmpty ? hud.timeText : hud.location)
-                                        .font(.subheadline.weight(.semibold))
+                                    Text(hud.location.isEmpty ? hud.timeText : hud.location.capitalized)
+                                        .font(.system(.headline, design: .serif, weight: .semibold))
                                     let details = [hud.location.isEmpty ? "" : hud.timeText, hud.temperatureText]
                                         .filter { !$0.isEmpty }.joined(separator: " · ")
                                     if !details.isEmpty {
@@ -651,14 +634,7 @@ struct NativeIPhoneTopBar: View {
                             }
                             Spacer(minLength: 0)
                             if !isCompactHeight && !hud.hasActiveOverlay {
-                                HStack(spacing: 4) {
-                                    ForEach(hud.stats.prefix(4)) { stat in
-                                        Circle()
-                                            .fill(stat.tintColor)
-                                            .frame(width: 6, height: 6)
-                                            .opacity(stat.fraction > 0.15 || stat.invertSeverity ? 1 : 0.3)
-                                    }
-                                }
+                                Image(systemName: hud.weatherSymbol).symbolRenderingMode(.multicolor)
                             }
                             Text(hud.formattedMoney)
                                 .font(.subheadline.weight(.medium).monospacedDigit())
@@ -753,33 +729,15 @@ struct NativeIPhoneTopBar: View {
                             HStack(alignment: .top, spacing: 12) {
                                 Button(action: onInspectPortrait) {
                                     HStack(spacing: 0) {
-                                        if let sky = hud.weatherImage {
-                                            Image(uiImage: sky)
-                                                .interpolation(.none)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(width: 36, height: 142)
-                                                .clipped()
-                                        }
                                         ZStack(alignment: .bottomTrailing) {
-                                            if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
-                                                Image(uiImage: bgImg)
-                                                    .resizable()
-                                                    .scaledToFill()
-                                                    .blur(radius: 9)
-                                                    .opacity(0.45)
-                                                    .overlay(Color.black.opacity(0.32))
-                                                    .clipped()
-                                            } else {
-                                                Color.black.opacity(0.32)
-                                            }
+                                            PortraitScene(hud: hud, scenic: scenicBackdropEnabled)
                                             if let img = hud.portraitImage {
                                                 Image(uiImage: img)
                                                     .interpolation(.none)
                                                     .resizable()
                                                     .scaledToFit()
                                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                                    .padding(2)
+                                                    .scaleEffect(1.24).offset(y: 8)
                                                     .animation(.easeInOut(duration: 0.2), value: hud.portraitRevision)
                                             } else {
                                                 Image(systemName: "person.crop.square")
@@ -803,13 +761,57 @@ struct NativeIPhoneTopBar: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("Character portrait and weather skybox")
+                                .accessibilityLabel("Character portrait")
                                 .accessibilityHint("Double-tap to inspect full size")
 
                                 VStack(spacing: 6) {
                                     ForEach(hud.stats) { stat in
                                         StatGaugeRow(stat: stat)
                                     }
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                Button(action: onQuickSave) {
+                                    Label("Quick Save", systemImage: "bolt.circle.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .frame(minHeight: 44)
+                                }
+                                .buttonStyle(.plain)
+                                .liquidGlassCapsule(interactive: true)
+
+                                Button(action: onQuickLoad) {
+                                    Label("Quick Load", systemImage: "arrow.counterclockwise.circle.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .frame(minHeight: 44)
+                                }
+                                .buttonStyle(.plain)
+                                .liquidGlassCapsule(interactive: true)
+                                .opacity(hud.hasQuickSave ? 1.0 : 0.35)
+                                .disabled(!hud.hasQuickSave)
+
+                                Button(action: onHistoryBack) {
+                                    Label("Undo", systemImage: "arrow.uturn.backward")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .frame(minHeight: 44)
+                                }
+                                .buttonStyle(.plain)
+                                .liquidGlassCapsule(interactive: true)
+                                .opacity(hud.canGoBack ? 1.0 : 0.35)
+                                .disabled(!hud.canGoBack)
+
+                                if hud.canGoForward {
+                                    Button(action: onHistoryForward) {
+                                        Image(systemName: "arrow.uturn.forward")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(6)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .liquidGlassCircle(interactive: true)
+                                    .accessibilityLabel("Step Forward")
                                 }
                             }
 
@@ -850,50 +852,6 @@ struct NativeIPhoneTopBar: View {
                             }
 
                             HStack(spacing: 8) {
-                                Button(action: onQuickSave) {
-                                    Label("Quick Save", systemImage: "bolt.circle.fill")
-                                        .font(.caption2.weight(.semibold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 6)
-                                }
-                                .buttonStyle(.plain)
-                                .liquidGlassCapsule(interactive: true)
-
-                                Button(action: onQuickLoad) {
-                                    Label("Quick Load", systemImage: "arrow.counterclockwise.circle.fill")
-                                        .font(.caption2.weight(.semibold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 6)
-                                }
-                                .buttonStyle(.plain)
-                                .liquidGlassCapsule(interactive: true)
-                                .opacity(hud.hasQuickSave ? 1.0 : 0.35)
-                                .disabled(!hud.hasQuickSave)
-
-                                Button(action: onHistoryBack) {
-                                    Label("Undo", systemImage: "arrow.uturn.backward")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                }
-                                .buttonStyle(.plain)
-                                .liquidGlassCapsule(interactive: true)
-                                .opacity(hud.canGoBack ? 1.0 : 0.35)
-                                .disabled(!hud.canGoBack)
-
-                                if hud.canGoForward {
-                                    Button(action: onHistoryForward) {
-                                        Image(systemName: "arrow.uturn.forward")
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(6)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .liquidGlassCircle(interactive: true)
-                                    .accessibilityLabel("Step Forward")
-                                }
-                            }
-
-                            HStack(spacing: 8) {
                                 if !hud.dateText.isEmpty {
                                     Text(hud.dateText)
                                         .font(.caption2)
@@ -910,7 +868,8 @@ struct NativeIPhoneTopBar: View {
                         .padding(14)
                     }
                     .frame(maxHeight: maxDrawerHeight)
-                    .liquidGlassCard(cornerRadius: 24)
+                    .background(Color(uiColor: .secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 24))
                     .padding(.horizontal, 12)
                     .transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
                 }
@@ -1130,6 +1089,8 @@ struct NativeStartScreenBar: View {
     @ObservedObject var modStore: ModStore
     @ObservedObject var cloudSync: CloudSyncManager
     @ObservedObject var catalog: ModCatalogService
+    let showGameInfo: Bool
+    let onGameInfo: () -> Void
     let onOpenOverlay: (String) -> Void
     let onCloseOverlay: () -> Void
     let onQuickLoad: () -> Void
@@ -1149,8 +1110,10 @@ struct NativeStartScreenBar: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(Color.accentColor)
                     } else {
-                        startBarButton(label: "Saves", icon: "tray.and.arrow.down") {
-                            onOpenOverlay("saves")
+                        if showGameInfo {
+                            startBarButton(label: "Info", icon: "info.circle", action: onGameInfo)
+                        } else {
+                            startBarButton(label: "Saves", icon: "tray.and.arrow.down") { onOpenOverlay("saves") }
                         }
                         if hud.hasQuickSave {
                             startBarButton(label: "Quick Load", icon: "arrow.counterclockwise.circle.fill", accent: true) {
@@ -1365,21 +1328,13 @@ struct CharacterPortraitSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 0) {
-                        if let sky = hud.weatherImage {
-                            Image(uiImage: sky)
-                                .interpolation(.none)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 82, height: 320)
-                                .clipped()
-                        }
                         ZStack {
                             if let img = hud.portraitImage {
                                 Image(uiImage: img)
                                     .interpolation(.none)
                                     .resizable()
                                     .scaledToFit()
-                                    .scaleEffect(scale)
+                                    .scaleEffect(scale * 1.24).offset(y: 14)
                                     .gesture(
                                         MagnificationGesture()
                                             .onChanged { val in
@@ -1404,17 +1359,7 @@ struct CharacterPortraitSheet: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 320, maxHeight: 320)
                         .background {
-                            if scenicBackdropEnabled, let bgImg = hud.bannerImage ?? hud.weatherImage {
-                                Image(uiImage: bgImg)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .blur(radius: 14)
-                                    .opacity(0.55)
-                                    .overlay(Color.black.opacity(0.36))
-                                    .clipped()
-                            } else {
-                                Color.black.opacity(0.45)
-                            }
+                            PortraitScene(hud: hud, scenic: scenicBackdropEnabled)
                         }
                         .clipped()
                     }
@@ -1529,7 +1474,7 @@ struct CharacterPortraitSheet: View {
                 .padding()
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle(hud.location.isEmpty ? "Character Lookbook" : hud.location)
+            .navigationTitle("Character")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if hud.portraitImage != nil {

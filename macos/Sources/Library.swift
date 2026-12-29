@@ -166,17 +166,9 @@ struct ModWindow: View {
     }
 
     private func catalogEntry(_ item: CatalogModItem) -> some View {
-        let categories: [String: (String, Color)] = [
-            "Visuals": ("paintpalette", .pink), "Combat": ("shield", .orange),
-            "NPCs & Story": ("book", .purple), "Frameworks": ("shippingbox", .indigo),
-            "QoL": ("wand.and.stars", .teal), "Gameplay": ("gamecontroller", .blue)
-        ]
-        let (icon, color) = categories[item.category] ?? ("puzzlepiece.extension", .blue)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.title2.weight(.semibold)).foregroundStyle(.white)
-                    .frame(width: 46, height: 46).background(color.gradient, in: RoundedRectangle(cornerRadius: 12))
+                ModCategoryIcon(category: item.category)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.name).font(.headline).lineLimit(2).help(item.name)
                     Text(item.author + " · " + item.category).font(.caption).foregroundStyle(.secondary).lineLimit(1)

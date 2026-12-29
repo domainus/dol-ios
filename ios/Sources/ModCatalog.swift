@@ -842,3 +842,27 @@ final class ModCatalogService: ObservableObject {
         ),
     ]
 }
+
+struct ModCategoryIcon: View {
+    let category: String
+
+    private var appearance: (String, Color) {
+        switch category {
+        case "Visuals": return ("paintpalette", .pink)
+        case "Combat": return ("shield", .orange)
+        case "NPCs & Story": return ("book", .purple)
+        case "Frameworks": return ("shippingbox", .indigo)
+        case "QoL": return ("wand.and.stars", .teal)
+        case "Gameplay": return ("gamecontroller", .blue)
+        default: return ("puzzlepiece.extension", .blue)
+        }
+    }
+
+    var body: some View {
+        let (icon, color) = appearance
+        Image(systemName: icon)
+            .font(.title2.weight(.semibold)).foregroundStyle(.white)
+            .frame(width: 46, height: 46).background(color.gradient, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityHidden(true)
+    }
+}

@@ -273,13 +273,36 @@ struct ControlSheetView: View {
                 }
             }
 
+            Section {
+                Button {
+                    selectedTab = 1
+                } label: {
+                    Label("Browse Mods", systemImage: "sparkles.rectangle.stack.fill")
+                        .fontWeight(.medium)
+                }
+
+                Button {
+                    showingModImporter = true
+                } label: {
+                    Label("Import Mods or Profiles", systemImage: "square.and.arrow.down")
+                }
+
+                Button {
+                    modStore.refresh()
+                } label: {
+                    Label("Refresh Library", systemImage: "folder.badge.gearshape")
+                }
+            } footer: {
+                Text("Mods load from top to bottom. Tap Edit to change the order.")
+            }
+
             // Feature #1: Mod Profiles / Presets
             Section {
                 Button {
                     newProfileName = ""
                     showingNewProfilePrompt = true
                 } label: {
-                    Label("Save Current Load Order as Profile", systemImage: "bookmark.fill")
+                    Label("Save Load Order", systemImage: "bookmark.fill")
                 }
 
                 ForEach(modStore.profiles) { profile in
@@ -352,32 +375,9 @@ struct ControlSheetView: View {
                 Text("Mod Profiles (\(modStore.profiles.count))")
             }
 
-            Section {
-                Button {
-                    selectedTab = 1
-                } label: {
-                    Label("Browse Mods", systemImage: "sparkles.rectangle.stack.fill")
-                        .fontWeight(.medium)
-                }
-
-                Button {
-                    showingModImporter = true
-                } label: {
-                    Label("Import .mod.zip or .dolprofile.json", systemImage: "plus.circle")
-                }
-
-                Button {
-                    modStore.refresh()
-                } label: {
-                    Label("Rescan Files/mods Folder", systemImage: "folder.badge.gearshape")
-                }
-            } footer: {
-                Text("Mods load top-to-bottom via ModLoader RemoteLoader (/modList.json). Tap Edit below to drag and reorder.")
-            }
-
             Section("Installed Mods (\(modStore.mods.count))") {
                 if modStore.mods.isEmpty {
-                    Text("No external mods installed yet. Open the Browse tab to install mods in one tap.")
+                    Text("Browse the catalog or import a mod ZIP to get started.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(modStore.mods) { mod in
@@ -497,21 +497,18 @@ struct ControlSheetView: View {
     private var savesAndCloudTab: some View {
         List {
             Section {
-                HStack {
-                    Label(
-                        cloudSync.isConfigured ? (cloudSync.folderName ?? "iCloud Drive") : "Not Connected",
-                        systemImage: cloudSync.isConfigured ? "icloud.fill" : "icloud.slash"
-                    )
-                    .foregroundStyle(cloudSync.isConfigured ? .primary : .secondary)
-                    Spacer()
-                    if cloudSync.isSyncing {
-                        ProgressView()
+                HStack(spacing: 14) {
+                    Image(systemName: "icloud.fill")
+                        .font(.title).foregroundStyle(.blue.gradient)
+                        .frame(width: 54, height: 54)
+                        .background(.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(cloudSync.folderName ?? "iCloud Drive").font(.headline)
+                        Text(cloudSync.lastStatusMessage).font(.subheadline).foregroundStyle(.secondary)
                     }
-                }
-
-                Text(cloudSync.lastStatusMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    Spacer()
+                    if cloudSync.isSyncing { ProgressView() }
+                }.padding(.vertical, 6)
 
                 if let modSummary = cloudSync.lastModSyncSummary {
                     Text(modSummary)
@@ -537,13 +534,13 @@ struct ControlSheetView: View {
                     Button {
                         linkExistingICloudSyncFile()
                     } label: {
-                        Label("Link Existing iCloud Sync File", systemImage: "doc.badge.plus")
+                        Label("Link Existing File", systemImage: "doc.badge.plus")
                     }
 
                     Button {
                         openICloudFolderPicker()
                     } label: {
-                        Label("Link Folder Instead (Saves + Mods)", systemImage: "folder.badge.plus")
+                        Label("Link Folder for Saves and Mods", systemImage: "folder.badge.plus")
                     }
                 } else {
                     Toggle("Auto-Sync on Background & Launch", isOn: $cloudSync.autoSyncEnabled)
@@ -583,7 +580,7 @@ struct ControlSheetView: View {
                         Button("Create New iCloud Sync File") {
                             Task { await createNewICloudSyncFile() }
                         }
-                        Button("Link Existing iCloud Sync File") {
+                        Button("Link Existing File") {
                             linkExistingICloudSyncFile()
                         }
                         Button("Link Folder") {
@@ -869,11 +866,23 @@ struct ControlSheetView: View {
                 Toggle("Use iOS Theme", isOn: $displaySettings.appleThemeEnabled)
 
                 if displaySettings.appleThemeEnabled {
-                    Picker("Appearance", selection: $displaySettings.themeAppearance) {
+                    HStack(spacing: 6) {
                         ForEach(AppleThemeAppearance.allCases) { mode in
-                            Text(mode.label).tag(mode)
+                            Button { displaySettings.themeAppearance = mode } label: {
+                                Text("Aa").font(.system(.title3, design: displaySettings.readingFont == .serif ? .serif : displaySettings.readingFont == .rounded ? .rounded : .default))
+                                    .foregroundStyle(mode == .light ? Color.black : .white)
+                                    .frame(maxWidth: .infinity, minHeight: 50)
+                                    .background(mode.backdropColor, in: RoundedRectangle(cornerRadius: 12))
+                                    .padding(3)
+                                    .overlay {
+                                        if mode == displaySettings.themeAppearance {
+                                            RoundedRectangle(cornerRadius: 15).strokeBorder(Color.accentColor, lineWidth: 2)
+                                        }
+                                    }
+                            }.buttonStyle(.plain).accessibilityLabel(mode.label)
+                                .accessibilityAddTraits(mode == displaySettings.themeAppearance ? .isSelected : [])
                         }
-                    }
+                    }.padding(.vertical, 6)
 
                     Picker("Reading Font", selection: $displaySettings.readingFont) {
                         ForEach(AppleReadingFont.allCases) { font in
@@ -1025,7 +1034,9 @@ struct ControlSheetView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(Array(visibleLogs.enumerated()), id: \.offset) { _, line in
-                        Text(line)
+                        let preview = line.prefix(512)
+                        Text(verbatim: String(preview) + (preview.endIndex == line.endIndex ? "" : "…"))
+                            .contextMenu { Button("Copy Full Entry") { UIPasteboard.general.string = line } }
                             .font(.system(.caption2, design: .monospaced))
                             .textSelection(.enabled)
                     }

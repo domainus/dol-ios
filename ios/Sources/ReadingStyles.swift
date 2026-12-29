@@ -1,24 +1,30 @@
 import WebKit
 
 extension WebViewContainer {
-    // The Mac toolbar lives outside the page, even when the reading column is narrow.
-    static let desktopStyles = WKUserScript(source: """
+    #if os(macOS)
+    private static let touchLayout = false
+    #else
+    private static let touchLayout = true
+    #endif
+
+    static let readingStyles = WKUserScript(source: """
     (() => {
+      const touch = \(touchLayout ? "true" : "false");
       const style = document.createElement('style');
       style.textContent = `
         html.dol-ios-apple-theme {
           color-scheme: dark;
-          --mac-action: #3478e5;
-          --mac-panel: color-mix(in srgb, var(--dol-text) 6%, var(--dol-bg));
-          accent-color: var(--mac-action);
+          --reader-action: #3478e5;
+          --reader-panel: color-mix(in srgb, var(--dol-text) 6%, var(--dol-bg));
+          accent-color: var(--reader-action);
         }
-        html.dol-ios-theme-light { color-scheme: light; --mac-panel: white; }
+        html.dol-ios-theme-light { color-scheme: light; --reader-panel: white; }
         html.dol-ios-apple-theme :is(#gameVersionDisplay, #gameVersionDisplay2) { display: none !important; }
         html.dol-ios-apple-theme #ui-dialog.open:has(#checkbox--verify) {
           position: fixed !important; inset: 0 !important; margin: auto !important;
           width: min(570px, 94vw) !important; height: fit-content !important;
           max-height: 92vh !important; overflow: auto !important;
-          background: var(--mac-panel) !important; border-radius: 24px !important;
+          background: var(--reader-panel) !important; border-radius: 24px !important;
           padding: clamp(18px, 4vh, 34px); box-sizing: border-box;
         }
         #ui-dialog:has(#checkbox--verify) :is(#ui-dialog-titlebar, #ui-dialog-body) {
@@ -33,7 +39,7 @@ extension WebViewContainer {
         #ui-dialog:has(#checkbox--verify) label { font-weight: 600; }
         html.dol-ios-apple-theme #ui-dialog:has(#checkbox--verify) button,
         html.dol-ios-apple-theme #settingsExit button.macro-button {
-          background: var(--mac-action) !important; color: white !important;
+          background: var(--reader-action) !important; color: white !important;
           border-radius: 100px !important; border: 0 !important; min-height: 36px;
         }
         html.dol-ios-apple-theme #ui-dialog:has(#checkbox--verify:not(:checked)) button { opacity: 0.55; }
@@ -52,10 +58,10 @@ extension WebViewContainer {
           font-size: 14px; padding: 8px 5px; border: 0 !important; height: 100%;
         }
         html.dol-ios-apple-theme #startOptions .buttonStartSelected button {
-          background: var(--mac-action) !important; color: white !important;
+          background: var(--reader-action) !important; color: white !important;
         }
         html.dol-ios-apple-theme :is(.settingsToggleItem,.solidBorderContainer.settings-container) {
-          background: var(--mac-panel) !important; border: none !important;
+          background: var(--reader-panel) !important; border: none !important;
           border-radius: 14px; padding: 16px; box-sizing: border-box;
         }
         html.dol-ios-apple-theme #passages :is(.settingsToggleItem,.settings-container) .gold.bold {
@@ -64,7 +70,7 @@ extension WebViewContainer {
         html.dol-ios-apple-theme #passages hr { height: 1px; border: none; background: var(--dol-border); }
         html.dol-ios-apple-theme #passages input[type=text] {
           border: 1px solid var(--dol-border); border-radius: 8px; padding: 6px 10px;
-          background: var(--mac-panel); color: var(--dol-text);
+          background: var(--reader-panel); color: var(--dol-text);
         }
         html.dol-ios-apple-theme.dol-ios-native-hud-active #passages {
           font-size: 1.0625rem; line-height: 1.62; max-width: none;
@@ -75,7 +81,7 @@ extension WebViewContainer {
         html.dol-ios-apple-theme .passage > img.icon { width: 1.45em; height: 1.45em; object-fit: contain; }
         html.dol-ios-apple-theme #startBannerModLoaderGui {
           font: 500 11px -apple-system !important; color: var(--dol-muted) !important;
-          border: none !important; background: var(--mac-panel);
+          border: none !important; background: var(--reader-panel);
           padding: 6px 12px; margin: 10px; width: auto !important; max-width: fit-content;
           border-radius: 16px; white-space: nowrap;
         }
@@ -104,45 +110,45 @@ extension WebViewContainer {
           outline: 2px solid var(--dol-accent) !important;
           outline-offset: 2px;
         }
-        html:has(#mac-start):not(.mac-info) #ui-bar { visibility: hidden !important; pointer-events: none !important; }
-        html.mac-info:has(#mac-start) #ui-bar {
+        html:has(#dol-launch):not(.dol-info) #ui-bar { visibility: hidden !important; pointer-events: none !important; }
+        html.dol-info:has(#dol-launch) #ui-bar {
           position: fixed !important; inset: 8px 12px auto auto !important;
           width: min(320px, 92vw); height: auto; max-height: calc(100vh - 20px);
           overflow-y: auto; border-radius: 20px; border: 1px solid var(--dol-border);
-          background: var(--mac-panel) !important; box-shadow: 0 10px 45px #0005;
+          background: var(--reader-panel) !important; box-shadow: 0 10px 45px #0005;
           font: 14px -apple-system; transform: none !important;
         }
-        html.mac-info:has(#mac-start) #ui-bar-tray { display: none; }
-        html.mac-info:has(#mac-start) #ui-bar-body { height: auto; padding: 16px; }
-        html.mac-info:has(#mac-start) #ui-bar .gold { color: var(--dol-muted) !important; }
-        html.mac-info:has(#mac-start) #ui-bar a { color: var(--dol-accent); }
-        html:has(#mac-start):not(.mac-info) #ui-bar * { visibility: hidden !important; }
-        html.dol-ios-apple-theme #mac-back {
+        html.dol-info:has(#dol-launch) #ui-bar-tray { display: none; }
+        html.dol-info:has(#dol-launch) #ui-bar-body { height: auto; padding: 16px; }
+        html.dol-info:has(#dol-launch) #ui-bar .gold { color: var(--dol-muted) !important; }
+        html.dol-info:has(#dol-launch) #ui-bar a { color: var(--dol-accent); }
+        html:has(#dol-launch):not(.dol-info) #ui-bar * { visibility: hidden !important; }
+        html.dol-ios-apple-theme #dol-back {
           background: none !important; color: var(--dol-accent) !important; border: none !important;
           font-size: 14px; padding: 8px 0; margin: 10px 0; scroll-margin-top: 12px;
         }
-        #mac-start:not([hidden]) ~ #settingsStart { display: none; }
-        #mac-start:not([hidden]) {
+        #dol-launch:not([hidden]) ~ #settingsStart { display: none; }
+        #dol-launch:not([hidden]) {
           display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
           margin: 26px auto; max-width: 390px;
         }
-        html.dol-ios-apple-theme #mac-start button {
+        html.dol-ios-apple-theme #dol-launch button {
           border-radius: 24px !important; font: 600 15px -apple-system;
           padding: 12px; color: var(--dol-text) !important; cursor: pointer;
         }
-        html.dol-ios-apple-theme #mac-start button:first-child {
-          background: var(--mac-action) !important; color: white !important;
+        html.dol-ios-apple-theme #dol-launch button:first-child {
+          background: var(--reader-action) !important; color: white !important;
         }
-        html.dol-ios-apple-theme #mac-start button:hover { filter: brightness(1.18); }
-        html.dol-ios-apple-theme #mac-start button:nth-child(n+3) {
+        html.dol-ios-apple-theme #dol-launch button:hover { filter: brightness(1.18); }
+        html.dol-ios-apple-theme #dol-launch button:nth-child(n+3) {
           border-color: transparent !important; color: var(--dol-accent) !important;
           background: transparent !important; font-size: 14px;
         }
-        #passage-start:has(#mac-start:not([hidden])) {
+        #passage-start:has(#dol-launch:not([hidden])) {
           padding-top: max(0px, (100vh - 620px)/2); text-align: center; text-wrap: pretty;
         }
         html.dol-ios-apple-theme #passage-start #settingsStart { scroll-margin-top: 24px; }
-        html:has(#mac-start) #customOverlayContainer {
+        html:has(#dol-launch) #customOverlayContainer {
           position: fixed !important; inset: 0 !important; width: 100% !important; height: 100% !important;
         }
         html.dol-ios-apple-theme #customOverlayContainer #customOverlay:not(.hidden,[hidden]) {
@@ -157,7 +163,7 @@ extension WebViewContainer {
           overflow: auto !important; min-height: 0; font-family: -apple-system;
         }
         html.dol-ios-apple-theme #customOverlayContent :is(.characteristic-box,.relation-box,.trait) {
-          border: 1px solid var(--dol-border); background: var(--mac-panel);
+          border: 1px solid var(--dol-border); background: var(--reader-panel);
           border-radius: 12px; padding: 12px; box-sizing: border-box;
         }
         html.dol-ios-apple-theme #customOverlayContent .traitList { border: none; }
@@ -171,14 +177,14 @@ extension WebViewContainer {
           color: var(--dol-muted); padding-inline: 5px;
         }
         html.dol-ios-apple-theme #ui-dialog.open:not(:has(#checkbox--verify)) {
-          border-radius: 16px !important; overflow: auto; background: var(--mac-panel) !important;
+          border-radius: 16px !important; overflow: auto; background: var(--reader-panel) !important;
         }
         html.dol-ios-apple-theme #ui-dialog.open:not(:has(#checkbox--verify)) :is(#ui-dialog-body,#ui-dialog-titlebar) {
-          font-family: -apple-system; background: var(--mac-panel) !important;
+          font-family: -apple-system; background: var(--reader-panel) !important;
           color: var(--dol-text); border: none; padding: 12px;
         }
         html.dol-ios-apple-theme #customOverlay #customOverlayTitle {
-          border: 0 !important; background: var(--mac-panel) !important;
+          border: 0 !important; background: var(--reader-panel) !important;
           font: 600 15px -apple-system; padding: 6px 12px; height: auto;
           box-sizing: border-box;
         }
@@ -203,7 +209,7 @@ extension WebViewContainer {
           background: var(--dol-accent-soft) !important; color: var(--dol-accent) !important;
         }
         html.dol-ios-apple-theme #customOverlay .feat {
-          border-color: var(--dol-border); background: var(--mac-panel);
+          border-color: var(--dol-border); background: var(--reader-panel);
           border-radius: 12px; overflow: hidden; margin-block: 3px;
         }
         html.dol-ios-apple-theme #customOverlay .featImage { border: none; }
@@ -226,16 +232,72 @@ extension WebViewContainer {
           }
         }
       `;
+      if (touch) style.textContent += `
+        html.dol-ios-apple-theme.dol-ios-ipad-reading.dol-ios-native-hud-active #passages { max-width: 43rem !important; }
+        html:root.dol-ios-apple-theme #story:has(#passage-start) {
+          padding: 16px clamp(16px, 4vw, 32px) 32px !important;
+        }
+        #passage-start:has(#dol-launch:not([hidden])) { padding-top: max(0px, (100vh - 540px)/2); }
+        #passage-start #canvasBanner { border-radius: 16px; }
+        html.dol-ios-apple-theme #dol-launch button { min-height: 48px; font-size: 16px; }
+        html.dol-ios-apple-theme #dol-back { min-height: 44px; font-size: 16px; }
+        html.dol-ios-apple-theme #customOverlay #customOverlayContent { padding: 8px 14px 26px !important; }
+        html.dol-ios-apple-theme #customOverlay #overlayTabs button {
+          min-height: 40px; padding: 6px 10px; font-size: 14px;
+        }
+        html.dol-ios-apple-theme #customOverlay .savesListRow button { min-height: 36px; }
+        html.dol-ios-apple-theme.dol-ios-native-hud-active #story {
+          padding: 16px clamp(16px, 4vw, 40px) 32px !important;
+        }
+        html.dol-ios-apple-theme.dol-ios-native-hud-active #passages {
+          font-size: 1.05rem; line-height: 1.65; margin-inline: auto;
+        }
+        html.dol-ios-apple-theme.dol-ios-native-hud-active #passages a.link-internal {
+          display: inline-block; min-height: 36px; line-height: 1.45; padding-block: 6px;
+        }
+        html.dol-ios-apple-theme.dol-ios-native-hud-active #customOverlayContainer #customOverlay:not(.hidden,[hidden]) {
+          inset: 10px 6px 6px !important;
+          max-height: calc(100% - 16px) !important;
+          max-width: calc(100% - 12px) !important;
+        }
+        html.dol-ios-start-bar-active #customOverlayContainer #customOverlay:not(.hidden,[hidden]) {
+          inset: 6px !important; max-width: calc(100% - 12px) !important;
+          max-height: calc(100% - 12px) !important;
+        }
+        html.dol-ios-menu-open #startBannerModLoaderGui { visibility: hidden; }
+        @media (max-width: 540px) {
+          #passage-start .containerStart { flex-wrap: wrap; }
+          #passage-start .containerStart .buttonSettings { flex: 1 1 41%; min-width: 0; }
+          #startOptions .containerStart:has(#startSelectionDefault) {
+            display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr));
+          }
+          #startOptions .containerStart:has(#startSelectionDefault) .buttonSettings { width: auto !important; }
+          #startOptions .buttonSettings button { overflow-wrap: anywhere; }
+          html.dol-ios-apple-theme #startOptions .buttonSettings button { min-height: 44px; }
+          html.dol-ios-apple-theme #ui-dialog.open:has(#checkbox--verify) { padding: 20px; }
+          html.dol-ios-apple-theme #ui-dialog:has(#checkbox--verify) button { min-height: 46px; }
+          #dol-launch:not([hidden]) { grid-template-columns: 1fr; margin-block: 20px; }
+        }
+      `;
       document.head.appendChild(style);
       // Leave SugarCube's controls in place so mods and save handlers retain their listeners.
       function prepareStart() {
+        if (touch) {
+          const enabled = window.__dolNativeUIRequested && document.documentElement.classList.contains('dol-ios-apple-theme');
+          style.disabled = !enabled;
+          if (!enabled) {
+            document.getElementById('dol-launch')?.remove();
+            document.getElementById('dol-back')?.remove();
+            return;
+          }
+        }
         const setup = document.querySelector('#passage-start #settingsStart');
         const bar = document.querySelector('#ui-bar');
-        if (!setup || !bar || document.getElementById('mac-start') ||
+        if (!setup || !bar || document.getElementById('dol-launch') ||
             typeof window.__dolOpenOverlayByKey !== 'function' ||
             !document.querySelector('#startCaption button')) return;
         const nav = document.createElement('nav');
-        nav.id = 'mac-start';
+        nav.id = 'dol-launch';
         nav.className = 'no-numberify';
         const add = (text, action) => {
           const button = document.createElement('button');
@@ -249,7 +311,7 @@ extension WebViewContainer {
           nav.hidden = true;
           const back = document.createElement('button');
           back.textContent = chinese ? '‹  主菜单' : '‹  Main Menu';
-          back.id = 'mac-back';
+          back.id = 'dol-back';
           back.className = 'no-numberify';
           back.onclick = () => {
             back.remove();
@@ -264,22 +326,23 @@ extension WebViewContainer {
         for (const [label, key] of [[chinese ? '读取存档' : 'Load Game', 'saves'],
                                     [chinese ? '选项' : 'Options', 'options'],
                                     [chinese ? '成就' : 'Feats', 'feats']]) {
+          if (touch && key !== 'saves') continue;
           add(label, () => window.__dolOpenOverlayByKey(key));
         }
         setup.before(nav);
       }
-      window.__macGameInfo = () => {
+      window.__dolGameInfo = () => {
         const bar = document.querySelector('#ui-bar');
-        if (!document.getElementById('mac-start')) return window.__dolToggleSidebar?.();
+        if (!document.getElementById('dol-launch')) return window.__dolToggleSidebar?.();
         if (bar?.classList.contains('stowed')) document.querySelector('#ui-bar-toggle')?.click();
-        document.documentElement.classList.toggle('mac-info');
+        document.documentElement.classList.toggle('dol-info');
       };
       document.addEventListener('click', event => {
         if (!event.target.closest('#ui-bar') || event.target.closest('#ui-bar-toggle, #startCaption button'))
-          document.documentElement.classList.remove('mac-info');
+          document.documentElement.classList.remove('dol-info');
       }, true);
       document.addEventListener('keydown', event => {
-        if (event.key === 'Escape') document.documentElement.classList.remove('mac-info');
+        if (event.key === 'Escape') document.documentElement.classList.remove('dol-info');
       });
       new MutationObserver(prepareStart).observe(document.documentElement, {attributes:true, attributeFilter:['class']});
       prepareStart();

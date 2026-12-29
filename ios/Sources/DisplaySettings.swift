@@ -188,7 +188,7 @@ final class DisplaySettings: ObservableObject {
         self.nativeUIEnabled = defaults.object(forKey: Keys.nativeUIEnabled) as? Bool ?? true
         self.appleThemeEnabled = defaults.object(forKey: Keys.appleThemeEnabled) as? Bool ?? true
         self.themeAppearance = AppleThemeAppearance(rawValue: defaults.string(forKey: Keys.themeAppearance) ?? "") ?? .dark
-        self.readingFont = AppleReadingFont(rawValue: defaults.string(forKey: Keys.readingFont) ?? "") ?? .system
+        self.readingFont = AppleReadingFont(rawValue: defaults.string(forKey: Keys.readingFont) ?? "") ?? .serif
         self.tapHapticsEnabled = defaults.object(forKey: Keys.tapHapticsEnabled) as? Bool ?? true
         self.autoScale = defaults.object(forKey: Keys.autoScale) as? Bool ?? true
         let savedScale = defaults.double(forKey: Keys.customScale)

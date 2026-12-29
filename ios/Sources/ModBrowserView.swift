@@ -202,7 +202,8 @@ struct ModBrowserView: View {
         let isInstalling = catalog.installingIds.contains(item.id)
 
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                ModCategoryIcon(category: item.category)
                 NavigationLink {
                     ModDetailView(item: item, catalog: catalog, modStore: modStore, onReload: onReload)
                 } label: {

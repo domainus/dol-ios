@@ -117,6 +117,14 @@ final class WebViewBridge: ObservableObject {
         webView.evaluateJavaScript("window.__dolSetPortraitStream && window.__dolSetPortraitStream(\(flag));", completionHandler: nil)
     }
 
+    func resetMenuScroll() {
+        webView?.evaluateJavaScript("document.getElementById('customOverlayContent')?.scrollTo({top:0,behavior:'instant'})", completionHandler: nil)
+    }
+
+    func showGameInformation() {
+        webView?.evaluateJavaScript("window.__dolGameInfo?.()", completionHandler: nil)
+    }
+
     func toggleSidebar() {
         guard let webView else { return }
         webView.evaluateJavaScript("window.__dolToggleSidebar && window.__dolToggleSidebar();", completionHandler: nil)
@@ -378,9 +386,7 @@ struct WebViewContainer: WebRepresentable {
             forMainFrameOnly: false
         )
         contentController.addUserScript(bridgeScript)
-        #if os(macOS)
-        contentController.addUserScript(Self.desktopStyles)
-        #endif
+        contentController.addUserScript(Self.readingStyles)
 
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
