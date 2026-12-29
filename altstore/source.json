@@ -18,6 +18,15 @@
       "category": "games",
       "versions": [
         {
+          "version": "0.5.12.13.15",
+          "buildVersion": "202612290049",
+          "date": "2026-12-29T01:00:19Z",
+          "localizedDescription": "### Native macOS app\n\nUnzip `DoL-modloader-0.5.12.13.15-native-macOS.zip` and move the app to Applications. Requires macOS 14 or later on Apple silicon or Intel. The app is ad hoc signed and has not been notarized.\n\nTo continue from iPhone, open **Game \u2192 Saves and Sync**, link the same iCloud Drive file or folder for this edition and restore before uploading.\n\n### iPhone and iPad\n\nAutomated iOS IPA build synced from [Lyoko-Jeremie/DoLModLoaderBuild@v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild/releases/tag/v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3).\n\n- **Track:** `modloader`\n- **Bundle ID:** `com.domainus.dol`\n- **Version:** `0.5.12.13.15` (build `202612290049`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> Degrees of Lewdity -> mods/` or import from the in-app manager button.",
+          "downloadURL": "https://github.com/domainus/dol-ios/releases/download/modloader-0.5.12.13-ml2.101.1-210d837-r15/DoL-modloader-0.5.12.13.15.ipa",
+          "size": 34835611,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.5.12.13.14",
           "buildVersion": "202612290026",
           "date": "2026-12-29T00:39:47Z",
@@ -148,11 +157,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.5.12.13.14",
-      "versionDate": "2026-12-29T00:39:47Z",
-      "versionDescription": "### Native macOS app\n\nUnzip `DoL-modloader-0.5.12.13.14-native-macOS.zip` and move the app to Applications. Requires macOS 14 or later on Apple silicon or Intel. The app is ad hoc signed and has not been notarized.\n\nTo continue from iPhone, open **Game \u2192 Saves and Sync**, link the same iCloud Drive file or folder for this edition and restore before uploading.\n\n### iPhone and iPad\n\nAutomated iOS IPA build synced from [Lyoko-Jeremie/DoLModLoaderBuild@v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild/releases/tag/v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3).\n\n- **Track:** `modloader`\n- **Bundle ID:** `com.domainus.dol`\n- **Version:** `0.5.12.13.14` (build `202612290026`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> Degrees of Lewdity -> mods/` or import from the in-app manager button.",
-      "downloadURL": "https://github.com/domainus/dol-ios/releases/download/modloader-0.5.12.13-ml2.101.1-210d837-r14/DoL-modloader-0.5.12.13.14.ipa",
-      "size": 34843720
+      "version": "0.5.12.13.15",
+      "versionDate": "2026-12-29T01:00:19Z",
+      "versionDescription": "### Native macOS app\n\nUnzip `DoL-modloader-0.5.12.13.15-native-macOS.zip` and move the app to Applications. Requires macOS 14 or later on Apple silicon or Intel. The app is ad hoc signed and has not been notarized.\n\nTo continue from iPhone, open **Game \u2192 Saves and Sync**, link the same iCloud Drive file or folder for this edition and restore before uploading.\n\n### iPhone and iPad\n\nAutomated iOS IPA build synced from [Lyoko-Jeremie/DoLModLoaderBuild@v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3](https://github.com/Lyoko-Jeremie/DoLModLoaderBuild/releases/tag/v2.101.1-dol-0.5.12.13-update-submodule-210d837b351ae70dc58ff2b5393aa5fd0c1a2cf3).\n\n- **Track:** `modloader`\n- **Bundle ID:** `com.domainus.dol`\n- **Version:** `0.5.12.13.15` (build `202612290049`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> Degrees of Lewdity -> mods/` or import from the in-app manager button.",
+      "downloadURL": "https://github.com/domainus/dol-ios/releases/download/modloader-0.5.12.13-ml2.101.1-210d837-r15/DoL-modloader-0.5.12.13.15.ipa",
+      "size": 34835611
     },
     {
       "name": "DoL Lyra (CN Pack)",
@@ -164,6 +173,15 @@
       "tintColor": "#4AA8F0",
       "category": "games",
       "versions": [
+        {
+          "version": "0.5.11.9.15",
+          "buildVersion": "202612290049",
+          "date": "2026-12-29T01:09:56Z",
+          "localizedDescription": "### Native macOS app\n\nUnzip `DoL-lyra-0.5.11.9.15-native-macOS.zip` and move the app to Applications. Requires macOS 14 or later on Apple silicon or Intel. The app is ad hoc signed and has not been notarized.\n\nTo continue from iPhone, open **Game \u2192 Saves and Sync**, link the same iCloud Drive file or folder for this edition and restore before uploading.\n\n### iPhone and iPad\n\nAutomated iOS IPA build synced from [DoL-Lyra/Lyra@v0.5.11.9-1.0.0a-0815](https://github.com/DoL-Lyra/Lyra/releases/tag/v0.5.11.9-1.0.0a-0815).\n\n- **Track:** `lyra`\n- **Bundle ID:** `com.domainus.dol.lyra`\n- **Version:** `0.5.11.9.15` (build `202612290049`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> DoL Lyra -> mods/` or import from the in-app manager button.",
+          "downloadURL": "https://github.com/domainus/dol-ios/releases/download/lyra-v0.5.11.9-1.0.0a-0815-r15/DoL-lyra-0.5.11.9.15.ipa",
+          "size": 47689672,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "0.5.11.9.14",
           "buildVersion": "202612290026",
@@ -295,11 +313,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.5.11.9.14",
-      "versionDate": "2026-12-29T00:48:18Z",
-      "versionDescription": "### Native macOS app\n\nUnzip `DoL-lyra-0.5.11.9.14-native-macOS.zip` and move the app to Applications. Requires macOS 14 or later on Apple silicon or Intel. The app is ad hoc signed and has not been notarized.\n\nTo continue from iPhone, open **Game \u2192 Saves and Sync**, link the same iCloud Drive file or folder for this edition and restore before uploading.\n\n### iPhone and iPad\n\nAutomated iOS IPA build synced from [DoL-Lyra/Lyra@v0.5.11.9-1.0.0a-0815](https://github.com/DoL-Lyra/Lyra/releases/tag/v0.5.11.9-1.0.0a-0815).\n\n- **Track:** `lyra`\n- **Bundle ID:** `com.domainus.dol.lyra`\n- **Version:** `0.5.11.9.14` (build `202612290026`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> DoL Lyra -> mods/` or import from the in-app manager button.",
-      "downloadURL": "https://github.com/domainus/dol-ios/releases/download/lyra-v0.5.11.9-1.0.0a-0815-r14/DoL-lyra-0.5.11.9.14.ipa",
-      "size": 47697782
+      "version": "0.5.11.9.15",
+      "versionDate": "2026-12-29T01:09:56Z",
+      "versionDescription": "### Native macOS app\n\nUnzip `DoL-lyra-0.5.11.9.15-native-macOS.zip` and move the app to Applications. Requires macOS 14 or later on Apple silicon or Intel. The app is ad hoc signed and has not been notarized.\n\nTo continue from iPhone, open **Game \u2192 Saves and Sync**, link the same iCloud Drive file or folder for this edition and restore before uploading.\n\n### iPhone and iPad\n\nAutomated iOS IPA build synced from [DoL-Lyra/Lyra@v0.5.11.9-1.0.0a-0815](https://github.com/DoL-Lyra/Lyra/releases/tag/v0.5.11.9-1.0.0a-0815).\n\n- **Track:** `lyra`\n- **Bundle ID:** `com.domainus.dol.lyra`\n- **Version:** `0.5.11.9.15` (build `202612290049`)\n- **Install:** Add the AltStore/SideStore source URL from the README, or sideload the attached `.ipa` directly.\n- **Mods:** Drop `.mod.zip` files into `Files -> On My iPhone -> DoL Lyra -> mods/` or import from the in-app manager button.",
+      "downloadURL": "https://github.com/domainus/dol-ios/releases/download/lyra-v0.5.11.9-1.0.0a-0815-r15/DoL-lyra-0.5.11.9.15.ipa",
+      "size": 47689672
     }
   ],
   "news": []
